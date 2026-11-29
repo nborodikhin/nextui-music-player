@@ -6,7 +6,7 @@
 
 #include "ui/page/ui_page.hpp"
 
-/** Opens on the playing screen while a podcast plays in the background. */
+/** Opens the Podcasts home screen, or the playing screen while a podcast plays in the background. */
 class PodcastPage final : public UiPage {
 public:
     using Result = std::monostate;
