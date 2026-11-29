@@ -164,6 +164,7 @@ public:
         }
         if (subscribeState == SubscribeState::ReadyToRun) {
             subscribeState         = SubscribeState::Idle;
+            subscribeToast         = TOAST_TOKEN_NONE;
             const std::string fUrl = std::move(pendingSubFeedUrl);
             const std::string itId = std::move(pendingSubItunesId);
             pendingSubFeedUrl.clear();
@@ -176,7 +177,8 @@ public:
                 const char* err = Podcast_getError();
                 Toast_show((err && err[0]) ? err : "Subscribe failed", TOAST_DURATION);
             }
-            updateState();
+            syncAllRows();
+            updateHints();
             return;
         }
         const bool loading   = isLoading();
@@ -207,6 +209,8 @@ public:
                 subscribeState = SubscribeState::Idle;
                 pendingSubFeedUrl.clear();
                 pendingSubItunesId.clear();
+                Toast_dismiss(subscribeToast);
+                subscribeToast = TOAST_TOKEN_NONE;
             }
             if (mode == PodcastSearchPage::Mode::Search) Podcast_cancelSearch();
             close();
@@ -315,11 +319,7 @@ private:
 
     void updateState() {
         const bool loading = isLoading();
-        if (subscribeState != SubscribeState::Idle) {
-            emptyState.setMessage("Subscribing...");
-            emptyState.setLine("");
-            getScreenView().setEmptyStateForced(true);
-        } else if (loading) {
+        if (loading) {
             emptyState.setMessage(mode == PodcastSearchPage::Mode::TopShows ? "Loading..." : "Searching...");
             emptyState.setLine("");
             getScreenView().setEmptyStateForced(true);
@@ -335,7 +335,7 @@ private:
     }
 
     void updateHints() {
-        if (isBusy()) {
+        if (isLoading()) {
             getScreenView().getButtonHintsView().setHints(kLeftHints, kLoadingRightHints);
             return;
         }
@@ -372,7 +372,7 @@ private:
         pendingSubFeedUrl  = feedUrl;
         pendingSubItunesId = itunesId;
         subscribeState     = SubscribeState::PendingDraw;
-        updateState();
+        subscribeToast     = Toast_showScreenBound("Subscribing...", TOAST_DURATION_FOREVER);
     }
 
     void refresh() {
@@ -400,6 +400,7 @@ private:
     bool wasLoading            = false;
     bool wasCompleted          = false;
     SubscribeState subscribeState = SubscribeState::Idle;
+    ToastToken subscribeToast     = TOAST_TOKEN_NONE;
     std::string pendingSubFeedUrl;
     std::string pendingSubItunesId;
 };
