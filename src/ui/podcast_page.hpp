@@ -7,8 +7,8 @@
 #include "ui/page/ui_page.hpp"
 
 /**
- * The home screen of Podcasts: Continue Listening, Subscriptions, and Downloads. Opens on the
- * playing screen while a podcast plays in the background.
+ * The home screen of Podcasts. Opens on the playing screen while a podcast plays in the
+ * background.
  */
 class PodcastPage final : public UiPage {
 public:

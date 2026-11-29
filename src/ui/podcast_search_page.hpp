@@ -8,10 +8,7 @@
 
 #include "ui/page/ui_page.hpp"
 
-/**
- * Shows Top Shows charts or search results for a query, and lets the user subscribe or
- * unsubscribe.
- */
+/** The podcast discovery screen for Top Shows or a search query. */
 class PodcastSearchPage final : public UiPage {
 public:
     enum class Mode : uint8_t { TopShows, Search };

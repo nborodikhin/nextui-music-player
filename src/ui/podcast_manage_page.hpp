@@ -6,7 +6,7 @@
 
 #include "ui/page/ui_page.hpp"
 
-/** The Manage Podcasts menu with Search and Top Shows. */
+/** The Manage Podcasts menu. */
 class PodcastManagePage final : public UiPage {
 public:
     using Result = std::monostate;

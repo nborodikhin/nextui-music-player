@@ -6,7 +6,7 @@
 
 #include "ui/page/ui_page.hpp"
 
-/** Shows the summary and episode list of the subscription at `feedIndex`. */
+/** The episode list of the subscription at `feedIndex`. */
 class PodcastEpisodesPage final : public UiPage {
 public:
     using Result = std::monostate;

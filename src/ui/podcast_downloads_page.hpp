@@ -6,7 +6,7 @@
 
 #include "ui/page/ui_page.hpp"
 
-/** Shows the podcast episode download queue and lets the user cancel or remove items. */
+/** The podcast download queue screen. */
 class PodcastDownloadsPage final : public UiPage {
 public:
     using Result = std::monostate;
