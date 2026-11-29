@@ -2123,10 +2123,17 @@ def device_paths(device):
     )
 
 
+# The words of the older logs of the app: log1 is the log of the run before the current one.
+OLDER_LOG_WORDS = {"log{}".format(number): number for number in range(1, 5)}
+
+
 def expand_path_word(paths, word):
     """Returns the device path of a path word, or the word when it is not one."""
     field = PATH_WORDS.get(word)
-    return getattr(paths, field) if field else word
+    if field:
+        return getattr(paths, field)
+    number = OLDER_LOG_WORDS.get(word)
+    return "{}.{}".format(paths.log, number) if number else word
 
 
 def get_pids(device, process):
@@ -3651,6 +3658,7 @@ def create_parser():
             "  userdata  {userdata}\n"
             "  db        {db}\n"
             "  log       {log}\n"
+            "  log1-4    {log}.1 to .4 (older runs)\n"
             "\n"
             "Each word after ls, rm or shell goes to the device, -h too."
         ).format(**vars(help_paths)),
