@@ -12,6 +12,12 @@ void ProgressTrackView::setPercent(int newPercent) {
     dirty   = true;
 }
 
+void ProgressTrackView::setSelected(bool newSelected) {
+    if (newSelected == selected) return;
+    selected = newSelected;
+    dirty    = true;
+}
+
 void ProgressTrackView::draw(UiDrawContext& context) {
     dirty                = false;
     SDL_Surface* surface = context.getSurface();
@@ -19,9 +25,9 @@ void ProgressTrackView::draw(UiDrawContext& context) {
     const auto fill = [surface](const SDL_Rect& rect, SDL_Color color) {
         SDL_FillRect(surface, &rect, SDL_MapRGBA(surface->format, color.r, color.g, color.b, 255));
     };
-    fill(SDL_Rect{0, 0, surface->w, surface->h}, Theme_getColor(THEME_ROLE_PROGRESS_TRACK, false));
+    fill(SDL_Rect{0, 0, surface->w, surface->h}, Theme_getColor(THEME_ROLE_PROGRESS_TRACK, selected));
     const int fillWidth = surface->w * percent / 100;
-    if (fillWidth > 0) fill(SDL_Rect{0, 0, fillWidth, surface->h}, Theme_getColor(THEME_ROLE_PROGRESS_FILL, false));
+    if (fillWidth > 0) fill(SDL_Rect{0, 0, fillWidth, surface->h}, Theme_getColor(THEME_ROLE_PROGRESS_FILL, selected));
 }
 
 ProgressBarView::ProgressBarView(TTF_Font* font, int barHeight) : barHeight(barHeight), label(font, false) {

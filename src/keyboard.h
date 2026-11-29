@@ -25,6 +25,9 @@ void Keyboard_init(void);
 // returns. Callers must re-read the SDL_Surface from DisplayContext.
 char* Keyboard_open(const char* prompt, size_t max_bytes);
 
+// Same as Keyboard_open(), with `initial` pre-filled in the text buffer when non-NULL.
+char* Keyboard_openWithInitial(const char* prompt, size_t max_bytes, const char* initial);
+
 #ifdef __cplusplus
 }
 #endif

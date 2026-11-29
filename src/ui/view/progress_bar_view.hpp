@@ -9,14 +9,16 @@ class ProgressTrackView : public UiView {
 public:
     /** Sets the part of the track that the fill covers. A value outside 0 to 100 is clamped. */
     void setPercent(int percent);
+    void setSelected(bool selected);
     int getPercent() const { return percent; }
 
     bool isDirty() const override { return dirty; }
     void draw(UiDrawContext& context) override;
 
 private:
-    int percent = 0;
-    bool dirty  = true;
+    int percent   = 0;
+    bool selected = false;
+    bool dirty    = true;
 };
 
 /**

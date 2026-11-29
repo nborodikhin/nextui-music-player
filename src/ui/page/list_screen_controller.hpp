@@ -58,6 +58,8 @@ public:
 
     /** Returns the position of the selected item, or -1 for an empty list. */
     int getSelectedIndex() const;
+    int getFirstVisibleIndex() const;
+    int getLastVisibleIndex() const;
 
     /**
      * Selects the item at `index`, which the next layout scrolls into view. Pass true in `center`
