@@ -6,7 +6,6 @@
 
 #include "ui/page/ui_page.hpp"
 
-/** The Manage Podcasts menu. */
 class PodcastManagePage final : public UiPage {
 public:
     using Result = std::monostate;

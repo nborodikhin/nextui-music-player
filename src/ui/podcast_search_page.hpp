@@ -8,7 +8,6 @@
 
 #include "ui/page/ui_page.hpp"
 
-/** The podcast discovery screen for Top Shows or a search query. */
 class PodcastSearchPage final : public UiPage {
 public:
     enum class Mode : uint8_t { TopShows, Search };

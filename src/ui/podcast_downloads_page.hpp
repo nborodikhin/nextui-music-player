@@ -6,7 +6,6 @@
 
 #include "ui/page/ui_page.hpp"
 
-/** The podcast download queue screen. */
 class PodcastDownloadsPage final : public UiPage {
 public:
     using Result = std::monostate;
