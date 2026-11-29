@@ -6,7 +6,7 @@
 
 #include "ui/page/ui_page.hpp"
 
-/** Runs the legacy module of the Podcasts row of Main. Closes when the module returns. */
+/** Opens the Podcasts home screen, or the playing screen while a podcast plays in the background. */
 class PodcastPage final : public UiPage {
 public:
     using Result = std::monostate;

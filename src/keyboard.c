@@ -178,6 +178,10 @@ static void backspace(KeyboardState *state) {
 }
 
 char *Keyboard_open(const char *prompt, size_t max_bytes) {
+    return Keyboard_openWithInitial(prompt, max_bytes, NULL);
+}
+
+char *Keyboard_openWithInitial(const char *prompt, size_t max_bytes, const char *initial) {
     DisplayContext *display = DisplayHelper_current();
 
     size_t limit = KEYBOARD_MAX_INPUT - 1;
@@ -199,6 +203,17 @@ char *Keyboard_open(const char *prompt, size_t max_bytes) {
         .shift = SHIFT_OFF,
         .pressed = false,
     };
+    if (initial && initial[0]) {
+        size_t copied = 0;
+        while (initial[copied] && copied < limit) {
+            int bytes = UTF8_charBytes(initial + copied);
+            if (bytes <= 0 || copied + (size_t)bytes > limit) break;
+            copied += (size_t)bytes;
+        }
+        memcpy(state.text, initial, copied);
+        state.text[copied] = '\0';
+        state.text_version = 1;
+    }
     update_current_key(&state);
 
     bool confirmed = false;

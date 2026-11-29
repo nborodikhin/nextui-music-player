@@ -11,9 +11,10 @@ extern "C" {
 #include "display_helper.h"
 #include "module_common.h"
 
-// Run the podcast module
-// Handles: Subscriptions, search, top shows, episodes, playback
-ModuleExitReason PodcastModule_run(DisplayContext* display);
+// Run the podcast playing screen. Plays `episode_index` of `feed_index` (starting in seeking
+// state when `seeking` is true), or resumes the active background podcast when `feed_index` < 0.
+ModuleExitReason PodcastModule_runPlaying(DisplayContext* display, int feed_index,
+                                          int episode_index, bool seeking);
 
 // Check if podcast module is active (playing)
 bool PodcastModule_isActive(void);

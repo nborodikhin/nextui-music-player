@@ -90,6 +90,14 @@ int ListScreenController::getSelectedIndex() const {
     return view.listView.getSelectedIndex();
 }
 
+int ListScreenController::getFirstVisibleIndex() const {
+    return view.listView.getFirstVisibleIndex();
+}
+
+int ListScreenController::getLastVisibleIndex() const {
+    return view.listView.getLastVisibleIndex();
+}
+
 void ListScreenController::setSelectedIndex(int index, bool center) {
     view.listView.setSelectedIndex(index, center);
     showSelection();

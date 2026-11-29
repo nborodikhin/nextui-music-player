@@ -36,6 +36,7 @@ extern "C" {
 #include "ui/page/page_stack.hpp"
 #include "music_session.h"
 #include "module_podcast.h"
+#include "podcast.h"
 #include "downloader.h"
 #include "settings.h"
 #include "resume.h"
@@ -236,6 +237,7 @@ int main(int argc, char* argv[]) {
 
     // Initialize YouTube downloader (loads queue, auto-resumes pending downloads)
     ScopedInit downloader{Downloader_init, Downloader_cleanup};
+    ScopedInit podcast{Podcast_cleanup};
 
     // The app runs one page stack, with Main at the bottom, until the user quits
     PageStack::run(MainMenuPage{}, display);

@@ -11,17 +11,18 @@
 
 /**
  * Lays out the items of an adapter in a column, and scrolls to keep the selected item
- * visible. Shows whole items only. Sets the selection of each item view.
+ * visible. Skips non-selectable items during navigation. Sets the selection of each item view.
  */
 class ListView : public ScrollingView {
 public:
     void setAdapter(ListAdapter& adapter);
 
-    /** Reads the items again. An id that stays keeps its view. */
+    /** Reads the items again. An id and type that stay keep their view. */
     void notifyDataChanged();
 
     /**
-     * Moves the selection one item. A move past the last item goes to the first, and back.
+     * Moves the selection one selectable item. A move past the last selectable item goes to the
+     * first, and back.
      * Returns: true when the selection moved
      */
     bool moveForward();
@@ -30,7 +31,7 @@ public:
     /**
      * Moves the window of visible items one page, and keeps the selection at the same place on
      * the screen. A window at the end of the list does not move, and the selection goes to the
-     * last or the first item.
+     * last or the first selectable item.
      * Returns: true when the selection moved, and false also when the heights of the items are
      * not known, until the next layout
      */
@@ -38,14 +39,15 @@ public:
     bool pageBackward();
 
     /**
-     * Selects index, which the next layout scrolls into view. Pass true in `center` to put the item
-     * in the middle of the list, as far as the list can scroll.
+     * Selects index (or the nearest selectable item), which the next layout scrolls into view.
+     * Pass true in `center` to put the item in the middle of the list, as far as the list can
+     * scroll.
      */
     void setSelectedIndex(int index, bool center = false);
 
     int getItemCount() const { return static_cast<int>(items.size()); }
 
-    /** The indexes are -1 for an empty list. */
+    /** The indexes are -1 for an empty list or when no item is visible/selectable. */
     int getSelectedIndex() const { return selected; }
     int getFirstVisibleIndex() const { return items.empty() ? -1 : firstVisible; }
     int getLastVisibleIndex() const { return items.empty() ? -1 : lastVisible; }
@@ -55,7 +57,7 @@ public:
     /** Returns the id that the adapter gave for the item at `index`. */
     long getItemId(int index) const { return items[static_cast<size_t>(index)].id; }
 
-    bool canScrollUp() const override { return getFirstVisibleIndex() > 0; }
+    bool canScrollUp() const override;
     bool canScrollDown() const override;
     int getShownBottom() const override;
 
@@ -64,6 +66,8 @@ public:
 private:
     struct Item {
         long id;
+        int type;
+        bool selectable;
         std::shared_ptr<ListItemView> view;
         int height;
     };
@@ -71,9 +75,13 @@ private:
     /** Selects index, and sets the selection of each item view. */
     void select(int index);
 
+    int findFirstSelectable() const;
+    int findLastSelectable() const;
+    int findNearestSelectable(int index, int preferredDirection = 1) const;
+    bool windowHasSelectable(int first, int last) const;
     int getTop(int index) const;
-    int findLastFullyVisible(int first, int height) const;
-    int findFirstFullyVisible(int last, int height) const;
+    int findLastFullyVisible(int first, int listHeight) const;
+    int findFirstFullyVisible(int last, int listHeight) const;
     bool movePage(int direction);
 
     ListAdapter* adapter = nullptr;
@@ -81,13 +89,19 @@ private:
     // The views that left the list. They stay until the next layout, thus the entries of the
     // frame still hold them.
     std::vector<std::shared_ptr<ListItemView>> leaving;
-    bool measured    = false;
+    bool measured      = false;
+    int measuredWidth  = 0;
+    int measuredHeight = 0;
     /** The next layout puts the selected item in the middle of the list */
-    bool centerPending = false;
-    int selected     = -1;
-    int firstVisible = 0;
-    int lastVisible  = 0;
-    int height       = 0;
+    bool centerPending  = false;
+    bool clippedMode    = false;
+    bool keepPageWindow = false;
+    int selected       = -1;
+    int firstVisible   = 0;
+    int lastVisible    = 0;
+    int height         = 0;
+    int scrollY        = 0;
+    int totalHeight    = 0;
 };
 
 #endif

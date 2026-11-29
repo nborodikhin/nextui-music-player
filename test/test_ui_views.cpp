@@ -18,6 +18,7 @@
 #include "ui/view/box_view.hpp"
 #include "ui/view/list_adapter.hpp"
 #include "ui/view/list_row_view.hpp"
+#include "ui/view/rich_list_row_view.hpp"
 #include "ui/view/empty_state_view.hpp"
 #include "ui/view/list_view.hpp"
 #include "ui/view/list_screen_view.hpp"
@@ -936,12 +937,20 @@ public:
     std::vector<long> ids;
     /** The height of each item. An item past the end of the vector is 10 high. */
     std::vector<int> heights;
+    std::vector<bool> selectable;
+    std::vector<int> types;
     int created = 0;
     /** Each view that the adapter made, in order */
     std::vector<std::shared_ptr<ListItemView>> made;
 
     int getCount() const override { return static_cast<int>(ids.size()); }
     long getItemId(int index) const override { return ids[static_cast<size_t>(index)]; }
+    bool isSelectable(int index) const override {
+        return static_cast<size_t>(index) >= selectable.size() || selectable[static_cast<size_t>(index)];
+    }
+    int getItemType(int index) const override {
+        return static_cast<size_t>(index) < types.size() ? types[static_cast<size_t>(index)] : 0;
+    }
     std::shared_ptr<ListItemView> getView(int index) override {
         created++;
         auto item = std::make_shared<TestItem>();
@@ -2368,6 +2377,231 @@ TEST(test_destroyed_context_detaches_its_views) {
     CHECK(!view.isAttached());
 }
 
+TEST(test_non_selectable_items_are_skipped_and_wrap) {
+    TestAdapter adapter;
+    adapter.ids        = {1, 2, 3, 4, 5};
+    adapter.selectable = {false, true, false, true, false};
+    ListView list;
+    list.setAdapter(adapter);
+    // Initial selection skips the leading non-selectable header
+    CHECK_EQ_INT(list.getSelectedIndex(), 1);
+    CHECK(list.moveForward());
+    CHECK_EQ_INT(list.getSelectedIndex(), 3);
+    // Wraps past trailing non-selectable item to first selectable
+    CHECK(list.moveForward());
+    CHECK_EQ_INT(list.getSelectedIndex(), 1);
+    CHECK(list.moveBackward());
+    CHECK_EQ_INT(list.getSelectedIndex(), 3);
+}
+
+TEST(test_different_item_types_with_same_id_do_not_reuse_views) {
+    TestAdapter adapter;
+    adapter.ids   = {1, 2};
+    adapter.types = {0, 1};
+    ListView list;
+    list.setAdapter(adapter);
+    ListItemView* first = &list.getItemView(0);
+    // Item id 1 changes type from 0 to 1
+    adapter.types = {1, 1};
+    list.notifyDataChanged();
+    CHECK(&list.getItemView(0) != first);
+}
+
+TEST(test_summary_only_list_with_no_selectable_items_lays_out) {
+    Fixture f;
+    TestAdapter adapter;
+    adapter.ids        = {1};
+    adapter.heights    = {30};
+    adapter.selectable = {false};
+    ListView list;
+    list.setAdapter(adapter);
+    CHECK_EQ_INT(list.getSelectedIndex(), -1);
+    f.frame(list, kPage);
+    CHECK_EQ_INT(list.getSelectedIndex(), -1);
+    CHECK_EQ_INT(list.getFirstVisibleIndex(), 0);
+    CHECK_EQ_INT(list.getLastVisibleIndex(), 0);
+    CHECK(!list.moveForward());
+    CHECK(!list.pageForward());
+}
+
+TEST(test_clipped_leading_summary_shows_with_first_selectable_row) {
+    Fixture f;
+    TestAdapter adapter;
+    // Summary (50px) + episode 1 (20px) exceed 60px viewport by 10px
+    adapter.ids        = {1, 2, 3};
+    adapter.heights    = {50, 20, 20};
+    adapter.selectable = {false, true, true};
+    ListView list;
+    list.setAdapter(adapter);
+    CHECK_EQ_INT(list.getSelectedIndex(), 1);
+    f.frame(list, kPage);
+    // Both summary (partially clipped at y=-10) and episode 1 (at y=40..60) are visible
+    CHECK(list.canScrollUp());
+    CHECK(list.canScrollDown());
+    CHECK_EQ_INT(list.getShownBottom(), 60);
+    CHECK(f.surfaceHasPixels(SDL_Rect{0, 0, 10, 40}));
+    CHECK(f.surfaceHasPixels(SDL_Rect{0, 40, 10, 20}));
+}
+
+TEST(test_page_move_skips_non_selectable_item_and_tall_non_selectable_window) {
+    Fixture f;
+    TestAdapter adapter;
+    // Window 0 (0..5): 6 items of 10px, cursor on row 2 (top=20)
+    // Window 1 (6): single 60px non-selectable item (skipped by pageForward)
+    // Window 2 (7..10): header (30px, non-sel) + 3 rows of 10px -> cursor lands on row 8 (first sel covering or nearest)
+    adapter.ids        = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+    adapter.heights    = {10, 10, 10, 10, 10, 10, 60, 30, 10, 10, 10};
+    adapter.selectable = {true, true, true, true, true, true, false, false, true, true, true};
+    ListView list;
+    list.setAdapter(adapter);
+    list.setSelectedIndex(2);
+    f.frame(list, kPage);
+    CHECK(list.pageForward());
+    f.frame(list, kPage);
+    CHECK_EQ_INT(list.getFirstVisibleIndex(), 7);
+    CHECK_EQ_INT(list.getSelectedIndex(), 8);
+    CHECK(list.pageBackward());
+    f.frame(list, kPage);
+    CHECK_EQ_INT(list.getFirstVisibleIndex(), 0);
+    CHECK_EQ_INT(list.getSelectedIndex(), 3);
+}
+
+TEST(test_left_paging_does_not_snap_back_to_leading_header) {
+    Fixture f;
+    // Viewport height 60: header (15px) + rows 1..5 (30px each).
+    // Window [3..4] has row 3 at top=0. LEFT moves to window [1..2] (60px) and selects row 1 at top=0.
+    // Layout must keep window [1..2] and not pull header 0 back in (which would shift row 1 down).
+    TestAdapter a2;
+    a2.ids        = {1, 2, 3, 4, 5, 6};
+    a2.heights    = {15, 30, 30, 30, 30, 30};
+    a2.selectable = {false, true, true, true, true, true};
+    ListView list2;
+    list2.setAdapter(a2);
+    list2.setSelectedIndex(4);
+    f.frame(list2, kPage);
+    list2.setSelectedIndex(3);
+    f.frame(list2, kPage);
+    CHECK_EQ_INT(list2.getFirstVisibleIndex(), 3);
+    CHECK_EQ_INT(list2.getSelectedIndex(), 3);
+    CHECK(list2.pageBackward());
+    f.frame(list2, kPage);
+    CHECK_EQ_INT(list2.getFirstVisibleIndex(), 1);
+    CHECK_EQ_INT(list2.getSelectedIndex(), 1);
+    // A second layout frame must keep the paged window rather than snapping back to header 0
+    f.frame(list2, kPage);
+    CHECK_EQ_INT(list2.getFirstVisibleIndex(), 1);
+    CHECK_EQ_INT(list2.getSelectedIndex(), 1);
+    // Unchanged data refresh (such as dialog return) must keep the paged window
+    list2.notifyDataChanged();
+    f.frame(list2, kPage);
+    CHECK_EQ_INT(list2.getFirstVisibleIndex(), 1);
+    CHECK_EQ_INT(list2.getSelectedIndex(), 1);
+}
+
+TEST(test_list_remeasures_when_layout_size_changes) {
+    class ResponsiveItem final : public ListItemView {
+    public:
+        void layout(UiLayoutContext& context) override {
+            const int w = context.getMaxSize().w;
+            context.setSize(UiSize{w, w < 200 ? 40 : 20});
+        }
+        bool isDirty() const override { return false; }
+        void draw(UiDrawContext&) override {}
+        void setSelected(bool) override {}
+    };
+
+    class ResponsiveAdapter final : public ListAdapter {
+    public:
+        std::shared_ptr<ResponsiveItem> first  = std::make_shared<ResponsiveItem>();
+        std::shared_ptr<TestItem> second       = std::make_shared<TestItem>();
+
+        int getCount() const override { return 2; }
+        long getItemId(int index) const override { return index + 1; }
+        std::shared_ptr<ListItemView> getView(int index) override {
+            if (index == 0) return first;
+            second->height = 20;
+            return second;
+        }
+    };
+
+    Fixture f(240, 120);
+    ResponsiveAdapter adapter;
+    ListView list;
+    list.setAdapter(adapter);
+    CHECK_EQ_INT(screenRectOf(layoutOnly(f, list, SDL_Rect{0, 0, 240, 120}), list.getItemView(1)).y, 20);
+    CHECK_EQ_INT(screenRectOf(layoutOnly(f, list, SDL_Rect{0, 0, 120, 120}), list.getItemView(1)).y, 40);
+}
+
+TEST(test_wrap_down_to_first_selectable_shows_leading_header_on_first_frame) {
+    Fixture f;
+    TestAdapter adapter;
+    adapter.ids        = {1, 2, 3, 4, 5, 6};
+    adapter.heights    = {30, 20, 20, 20, 20, 20};
+    adapter.selectable = {false, true, true, true, true, true};
+    ListView list;
+    list.setAdapter(adapter);
+    list.setSelectedIndex(5);
+    f.frame(list, kPage);
+    CHECK(list.getFirstVisibleIndex() > 1);
+    CHECK(list.moveForward());
+    const UiLayoutContext& firstFrame = layoutOnly(f, list, kPage);
+    CHECK_EQ_INT(list.getFirstVisibleIndex(), 0);
+    CHECK_EQ_INT(screenRectOf(firstFrame, list.getItemView(1)).y, 30);
+
+    TestAdapter clippedAdapter;
+    clippedAdapter.ids        = {1, 2, 3, 4, 5};
+    clippedAdapter.heights    = {50, 20, 20, 20, 20};
+    clippedAdapter.selectable = {false, true, true, true, true};
+    ListView list2;
+    list2.setAdapter(clippedAdapter);
+    list2.setSelectedIndex(4);
+    f.frame(list2, kPage);
+    CHECK(list2.getFirstVisibleIndex() > 1);
+    CHECK(list2.moveForward());
+    const UiLayoutContext& clippedFrame = layoutOnly(f, list2, kPage);
+    CHECK_EQ_INT(screenRectOf(clippedFrame, list2.getItemView(1)).y, 40);
+}
+
+TEST(test_rich_row_placeholder_reserves_thumbnail_slot_and_keeps_layout) {
+    Fixture f;
+    const int rowH         = SCALE1(PILL_SIZE) * 3 / 2;
+    const int imgPad       = SCALE1(4);
+    const int imgSize      = rowH - imgPad * 2;
+    const SDL_Rect kRichRow = {0, 0, 320, rowH};
+    const int cx           = imgPad + imgSize / 2;
+    const int cy           = imgPad + imgSize / 2;
+
+    RichListRowView row(testFont, testFont);
+    row.setTitle("Show");
+    row.setSubtitle("3 Episodes");
+    f.frame(row, kRichRow);
+    const SDL_Rect noThumbTitle = layoutOnly(f, row, kRichRow).getChildren().front().getScreenRect();
+    CHECK_EQ_INT(noThumbTitle.x, SCALE1(BUTTON_PADDING));
+    CHECK_EQ_SZ(f.surfaceAt(cx, cy) >> 24, 0u);
+
+    row.setThumbnailPlaceholder(true);
+    f.frame(row, kRichRow);
+    const SDL_Rect placeholderTitle = layoutOnly(f, row, kRichRow).getChildren().front().getScreenRect();
+    CHECK_EQ_INT(placeholderTitle.x, imgPad + imgSize + SCALE1(BUTTON_PADDING));
+    CHECK_EQ_SZ(f.surfaceAt(cx, cy), Theme_getPackedColor(THEME_ROLE_PROGRESS_TRACK, false));
+
+    row.setSelected(true);
+    f.frame(row, kRichRow);
+    CHECK_EQ_SZ(f.surfaceAt(cx, cy), Theme_getPackedColor(THEME_ROLE_PROGRESS_TRACK, true));
+
+    SDL_Surface* thumb = SDL_CreateRGBSurfaceWithFormat(0, imgSize, imgSize, 32, SDL_PIXELFORMAT_ARGB8888);
+    CHECK(thumb != nullptr);
+    const uint32_t thumbColor = SDL_MapRGBA(thumb->format, 0x22, 0xAA, 0xCC, 0xFF);
+    SDL_FillRect(thumb, nullptr, thumbColor);
+    row.setThumbnail(thumb);
+    f.frame(row, kRichRow);
+    const SDL_Rect loadedTitle = layoutOnly(f, row, kRichRow).getChildren().front().getScreenRect();
+    CHECK_EQ_INT(loadedTitle.x, placeholderTitle.x);
+    CHECK_EQ_INT(loadedTitle.w, placeholderTitle.w);
+    CHECK_EQ_SZ(f.surfaceAt(cx, cy), thumbColor);
+    SDL_FreeSurface(thumb);
+}
+
 int main() {
     SDL_Init(0);
     if (TTF_Init() != 0) {
@@ -2509,5 +2743,14 @@ int main() {
     RUN(test_view_that_moves_to_another_context_loses_its_tasks);
     RUN(test_destroyed_view_leaves_its_context);
     RUN(test_destroyed_context_detaches_its_views);
+    RUN(test_non_selectable_items_are_skipped_and_wrap);
+    RUN(test_different_item_types_with_same_id_do_not_reuse_views);
+    RUN(test_summary_only_list_with_no_selectable_items_lays_out);
+    RUN(test_clipped_leading_summary_shows_with_first_selectable_row);
+    RUN(test_page_move_skips_non_selectable_item_and_tall_non_selectable_window);
+    RUN(test_left_paging_does_not_snap_back_to_leading_header);
+    RUN(test_list_remeasures_when_layout_size_changes);
+    RUN(test_wrap_down_to_first_selectable_shows_leading_header_on_first_frame);
+    RUN(test_rich_row_placeholder_reserves_thumbnail_slot_and_keeps_layout);
     return test_summary();
 }

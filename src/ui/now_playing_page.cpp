@@ -12,7 +12,7 @@ protected:
     ModuleExitReason runModule(DisplayContext* display) override {
         switch (Background_getActive()) {
             case BG_MUSIC:   return MusicPlayingModule_run(display, nullptr);
-            case BG_PODCAST: return PodcastModule_run(display);
+            case BG_PODCAST: return PodcastModule_runPlaying(display, -1, -1, false);
             default:         return MODULE_EXIT_TO_MENU;
         }
     }

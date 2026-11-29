@@ -623,6 +623,8 @@ int Podcast_init(void) {
 }
 
 void Podcast_cleanup(void) {
+    if (!podcast_initialized) return;
+
     // Stop any running operations
     Podcast_cancelSearch();
     Podcast_stopDownloads();
