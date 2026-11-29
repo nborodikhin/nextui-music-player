@@ -11,12 +11,13 @@
 #include "ui/page/list_screen_controller.hpp"
 #include "ui/page/screen_page.hpp"
 #include "ui/view/empty_state_view.hpp"
+#include "ui/view/icon_view.hpp"
 #include "ui/view/list_adapter.hpp"
 #include "ui/view/list_screen_view.hpp"
 #include "ui/view/rich_list_row_view.hpp"
-#include "ui/view/text_view.hpp"
 #include "ui/wifi_dialog_page.hpp"
 #include "ui_fonts.h"
+#include "ui_icons.h"
 #include "ui_podcast.h"
 #include "ui_theme.h"
 
@@ -39,6 +40,20 @@ constexpr const char* kLoadingRightHints[]     = {"B", "BACK", nullptr};
 int getThumbSize() {
     return SCALE1(PILL_SIZE) * 3 / 2 - SCALE1(4) * 2;
 }
+
+/** Right-side checkmark badge shown for a subscribed podcast. */
+class SubscribedBadgeView final : public UiView {
+public:
+    void layout(UiLayoutContext& context) override {
+        const int iconSize = SCALE1(14);
+        icon.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
+        context.setSize(UiSize{iconSize, iconSize});
+        context.layoutChild(icon, SDL_Rect{0, 0, iconSize, iconSize});
+    }
+
+private:
+    IconView icon{ICON_COMPLETE};
+};
 
 class SearchResultAdapter final : public ListAdapter {
 public:
@@ -73,11 +88,11 @@ public:
 
     std::shared_ptr<ListItemView> getView(int index) override {
         auto row = std::make_shared<RichListRowView>(Fonts_getMedium(), Fonts_getSmall());
-        syncRow(*row, index, false);
+        syncRow(*row, index);
         return row;
     }
 
-    void syncRow(RichListRowView& row, int index, bool selected) const {
+    void syncRow(RichListRowView& row, int index) const {
         const char* title    = "";
         const char* author   = "";
         const char* itunesId = "";
@@ -109,13 +124,7 @@ public:
         row.setThumbnailPlaceholder(itunesId[0] != '\0' && artUrl[0] != '\0');
         row.setThumbnail(Podcast_getCachedThumbnail(itunesId));
         if (subscribed) {
-            auto badge = std::static_pointer_cast<TextView>(row.getRightView());
-            if (!badge) {
-                badge = std::make_shared<TextView>(Fonts_getTiny(), false);
-                badge->setText("Subscribed");
-                row.setRightView(badge);
-            }
-            badge->setColor(Theme_getColor(THEME_ROLE_STATUS_SUCCESS, selected));
+            if (!row.getRightView()) row.setRightView(std::make_shared<SubscribedBadgeView>());
         } else {
             row.setRightView(nullptr);
         }
@@ -311,9 +320,8 @@ private:
 
     void syncAllRows() {
         const int count = list.getItemCount();
-        const int sel   = list.getSelectedIndex();
         for (int i = 0; i < count; i++) {
-            adapter.syncRow(static_cast<RichListRowView&>(list.getItemView(i)), i, i == sel);
+            adapter.syncRow(static_cast<RichListRowView&>(list.getItemView(i)), i);
         }
     }
 
