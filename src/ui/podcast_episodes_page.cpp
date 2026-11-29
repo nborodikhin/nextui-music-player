@@ -672,6 +672,7 @@ private:
         }
         Podcast_flushProgress();
         syncVisibleRows();
+        updateHints();
     }
 
     void refreshFeed() {
