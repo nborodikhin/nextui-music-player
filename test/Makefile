@@ -463,22 +463,31 @@ desktop-objs:
 	@$(MAKE) --no-print-directory -C ../src objs PLATFORM=desktop KIND=$(KIND) \
 	  NEXTUI_ROOT=$(abspath ../NextUI/workspace)
 
+# A test that links the desktop build links again after a change of a link input: an object, the
+# version object or a library. The stamp changes only after such a change, and make reads its time
+# after the recipe, thus a run with no change links nothing.
+DESKTOP_STAMP = $(DESKTOP_OBJ)/.objs-stamp
+$(DESKTOP_STAMP): desktop-objs
+	@if [ ! -e $@ ] || [ -n "$$(find $(DESKTOP_BUILD) \( -name '*.o' -o -name '*.a' \) -newer $@ -print -quit)" ]; then \
+	  touch $@; \
+	fi
+
 # The objects of the desktop build hold C++ code, thus each test that links them
 # compiles its C sources with $(CC) and links with $(CXX), as the app does.
-$(BIN)/test_ui_utils: test_ui_utils.c $(SRC)/ui_utils.c $(SRC)/ui_utils.h test.h | $(BIN) desktop-objs
+$(BIN)/test_ui_utils: test_ui_utils.c $(SRC)/ui_utils.c $(SRC)/ui_utils.h test.h $(DESKTOP_STAMP) | $(BIN)
 	$(CC) $(CFLAGS) $(INC) $(DESKTOP_INC) -c -o $@.o test_ui_utils.c
 	$(CC) $(CFLAGS) $(INC) $(DESKTOP_INC) -c -o $@.ui_utils.o $(SRC)/ui_utils.c
 	$(CXX) -o $@ $@.o $@.ui_utils.o \
 	  $(DESKTOP_LINK_OBJ) $(DESKTOP_BUILD)/version_string.o $(DESKTOP_LIBS)
 
-$(BIN)/test_ui_fonts: test_ui_fonts.c $(SRC)/ui_fonts.h test.h | $(BIN) desktop-objs
+$(BIN)/test_ui_fonts: test_ui_fonts.c $(SRC)/ui_fonts.h test.h $(DESKTOP_STAMP) | $(BIN)
 	$(CC) $(CFLAGS) $(INC) $(DESKTOP_INC) -c -o $@.o test_ui_fonts.c
 	$(CXX) -o $@ $@.o \
 	  $$(ls $(DESKTOP_OBJ)/*.o $(DESKTOP_OBJ)/input/*.o $(DESKTOP_OBJ)/ui/*.o $(DESKTOP_OBJ)/ui/page/*.o $(DESKTOP_OBJ)/ui/view/*.o $(DESKTOP_OBJ)/audio/*.o \
 	        $(DESKTOP_OBJ)/include/*/*.o $(DESKTOP_OBJ)/ext/*/*/*.o \
 	      | grep -v -e musicplayer.o) $(DESKTOP_BUILD)/version_string.o $(DESKTOP_LIBS)
 
-$(BIN)/test_ui_music_playing: test_ui_music_playing.c $(SRC)/ui_music_playing.h test.h | $(BIN) desktop-objs
+$(BIN)/test_ui_music_playing: test_ui_music_playing.c $(SRC)/ui_music_playing.h test.h $(DESKTOP_STAMP) | $(BIN)
 	$(CC) $(CFLAGS) $(INC) $(DESKTOP_INC) -c -o $@.o test_ui_music_playing.c
 	$(CXX) -o $@ $@.o \
 	  $$(ls $(DESKTOP_OBJ)/*.o $(DESKTOP_OBJ)/input/*.o $(DESKTOP_OBJ)/ui/*.o $(DESKTOP_OBJ)/ui/page/*.o $(DESKTOP_OBJ)/ui/view/*.o $(DESKTOP_OBJ)/audio/*.o \
@@ -486,14 +495,14 @@ $(BIN)/test_ui_music_playing: test_ui_music_playing.c $(SRC)/ui_music_playing.h 
 	      | grep -v -e musicplayer.o) $(DESKTOP_BUILD)/version_string.o $(DESKTOP_LIBS)
 
 $(BIN)/test_ui_views: test_ui_views.cpp $(SRC)/ui/view/ui_view.hpp $(SRC)/ui/view/ui_compositor.hpp \
-                      $(SRC)/ui/view/text_view.hpp $(SRC)/ui/view/title_text_view.hpp $(SRC)/ui/view/list_row_view.hpp $(SRC)/ui/view/list_section_header_view.hpp $(SRC)/ui/view/rich_list_row_view.hpp $(SRC)/ui/view/list_view.hpp $(SRC)/ui/view/status_group_view.hpp $(SRC)/ui/view/list_screen_view.hpp $(SRC)/ui/view/box_view.hpp $(SRC)/ui/view/dialog_view.hpp $(SRC)/ui/view/multiline_text_view.hpp $(SRC)/ui/view/spanned_text.hpp $(SRC)/ui/view/bitmap_view.hpp $(SRC)/ui/view/progress_bar_view.hpp $(SRC)/ui/view/empty_state_view.hpp $(SRC)/ui/view/icon_view.hpp $(SRC)/ui/file_browser_page.hpp test.h | $(BIN) desktop-objs
+                      $(SRC)/ui/view/text_view.hpp $(SRC)/ui/view/title_text_view.hpp $(SRC)/ui/view/list_row_view.hpp $(SRC)/ui/view/list_section_header_view.hpp $(SRC)/ui/view/rich_list_row_view.hpp $(SRC)/ui/view/list_view.hpp $(SRC)/ui/view/status_group_view.hpp $(SRC)/ui/view/list_screen_view.hpp $(SRC)/ui/view/box_view.hpp $(SRC)/ui/view/dialog_view.hpp $(SRC)/ui/view/multiline_text_view.hpp $(SRC)/ui/view/spanned_text.hpp $(SRC)/ui/view/bitmap_view.hpp $(SRC)/ui/view/progress_bar_view.hpp $(SRC)/ui/view/empty_state_view.hpp $(SRC)/ui/view/icon_view.hpp $(SRC)/ui/file_browser_page.hpp test.h $(DESKTOP_STAMP) | $(BIN)
 	$(CXX) $(CXXFLAGS) $(INC) $(DESKTOP_INC) -c -o $@.o test_ui_views.cpp
 	$(CXX) -o $@ $@.o \
 	  $$(ls $(DESKTOP_OBJ)/*.o $(DESKTOP_OBJ)/input/*.o $(DESKTOP_OBJ)/ui/*.o $(DESKTOP_OBJ)/ui/page/*.o $(DESKTOP_OBJ)/ui/view/*.o $(DESKTOP_OBJ)/audio/*.o \
 	        $(DESKTOP_OBJ)/include/*/*.o $(DESKTOP_OBJ)/ext/*/*/*.o \
 	      | grep -v -e musicplayer.o -e ui_layers.o) $(DESKTOP_BUILD)/version_string.o $(DESKTOP_LIBS)
 
-$(BIN)/test_wifi_dialog: test_wifi_dialog.cpp $(SRC)/ui/wifi_dialog_page.hpp $(SRC)/wifi.h $(SRC)/toast.h test.h | $(BIN) desktop-objs
+$(BIN)/test_wifi_dialog: test_wifi_dialog.cpp $(SRC)/ui/wifi_dialog_page.hpp $(SRC)/wifi.h $(SRC)/toast.h test.h $(DESKTOP_STAMP) | $(BIN)
 	$(CXX) $(CXXFLAGS) $(INC) $(DESKTOP_INC) -c -o $@.o test_wifi_dialog.cpp
 	$(CXX) -o $@ $@.o \
 	  $$(ls $(DESKTOP_OBJ)/*.o $(DESKTOP_OBJ)/input/*.o $(DESKTOP_OBJ)/ui/*.o $(DESKTOP_OBJ)/ui/page/*.o $(DESKTOP_OBJ)/ui/view/*.o $(DESKTOP_OBJ)/audio/*.o \
@@ -501,7 +510,7 @@ $(BIN)/test_wifi_dialog: test_wifi_dialog.cpp $(SRC)/ui/wifi_dialog_page.hpp $(S
 	      | grep -v -e musicplayer.o -e ui_layers.o -e /wifi.o -e /toast.o) $(DESKTOP_BUILD)/version_string.o $(DESKTOP_LIBS)
 
 $(BIN)/test_list_screen_controller: test_list_screen_controller.cpp $(SRC)/ui/page/list_screen_controller.hpp \
-                                    $(SRC)/ui/view/list_view.hpp $(SRC)/ui/view/list_item_view.hpp test.h | $(BIN) desktop-objs
+                                    $(SRC)/ui/view/list_view.hpp $(SRC)/ui/view/list_item_view.hpp test.h $(DESKTOP_STAMP) | $(BIN)
 	$(CXX) $(CXXFLAGS) $(INC) $(DESKTOP_INC) -c -o $@.o test_list_screen_controller.cpp
 	$(CXX) -o $@ $@.o \
 	  $$(ls $(DESKTOP_OBJ)/*.o $(DESKTOP_OBJ)/input/*.o $(DESKTOP_OBJ)/ui/*.o $(DESKTOP_OBJ)/ui/page/*.o $(DESKTOP_OBJ)/ui/view/*.o $(DESKTOP_OBJ)/audio/*.o \
@@ -509,7 +518,7 @@ $(BIN)/test_list_screen_controller: test_list_screen_controller.cpp $(SRC)/ui/pa
 	      | grep -v -e musicplayer.o -e ui_layers.o) $(DESKTOP_BUILD)/version_string.o $(DESKTOP_LIBS)
 
 $(BIN)/test_menu_page: test_menu_page.cpp $(SRC)/ui/page/menu_page.hpp $(SRC)/ui/page/screen_page.hpp \
-                       $(SRC)/ui/view/list_row_view.hpp test.h | $(BIN) desktop-objs
+                       $(SRC)/ui/view/list_row_view.hpp test.h $(DESKTOP_STAMP) | $(BIN)
 	$(CXX) $(CXXFLAGS) $(INC) $(DESKTOP_INC) -c -o $@.o test_menu_page.cpp
 	$(CXX) -o $@ $@.o \
 	  $$(ls $(DESKTOP_OBJ)/*.o $(DESKTOP_OBJ)/input/*.o $(DESKTOP_OBJ)/ui/*.o $(DESKTOP_OBJ)/ui/page/*.o $(DESKTOP_OBJ)/ui/view/*.o $(DESKTOP_OBJ)/audio/*.o \

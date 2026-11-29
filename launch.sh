@@ -35,9 +35,21 @@ cat "$CPU_FREQ/cpuinfo_max_freq" > "$CPU_FREQ/scaling_max_freq"
 # Used to bring the app back up after a self-update, and by ./dev install --run.
 RESTART_FLAG_FILE=/tmp/nextui-music-player.restart
 
+LOG_FILE="$LOGS_PATH/music-player.txt"
+
+# Keeps the logs of the four runs before this one: music-player.txt.1 is the newest
+rotate_logs() {
+	for number in 3 2 1; do
+		[ -e "$LOG_FILE.$number" ] && mv -f "$LOG_FILE.$number" "$LOG_FILE.$((number + 1))"
+	done
+	# A copy, not a move: a reader that follows the log keeps the same file
+	[ -e "$LOG_FILE" ] && cp -f "$LOG_FILE" "$LOG_FILE.1"
+}
+
 while :; do
 	rm -f "$RESTART_FLAG_FILE"
-	"$DIR/bin/$PLATFORM/musicplayer.elf" > "$LOGS_PATH/music-player.txt" 2>&1
+	rotate_logs
+	"$DIR/bin/$PLATFORM/musicplayer.elf" > "$LOG_FILE" 2>&1
 
 	[ -e "$RESTART_FLAG_FILE" ] || break
 done
