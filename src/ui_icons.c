@@ -21,7 +21,7 @@ static const char* const icon_paths[ICON_COUNT] = {
     "res/icon-ops.png",
     "res/icon-complete.png",
     "res/icon-download.png",
-    "res/icon-in-progress.png",
+    "res/icon-waiting.png",
     "res/icon-play.png",
     "res/icon-empty.png",
 };

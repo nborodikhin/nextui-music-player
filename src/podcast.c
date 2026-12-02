@@ -1442,6 +1442,11 @@ int Podcast_loadAndSeek(PodcastFeed* feed, int episode_index) {
 
     if (Player_load(local_path) == 0) {
         current_episode_duration_sec = ep->duration_sec;
+        // An episode that plays again is not played until it ends again
+        if (ep->progress_sec == -1) {
+            ep->progress_sec = 0;
+            Podcast_saveProgress(feed->feed_url, ep->guid, 0);
+        }
         if (ep->progress_sec > 0) {
             Player_seek(ep->progress_sec * 1000);
         }

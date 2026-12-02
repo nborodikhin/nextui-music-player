@@ -382,7 +382,7 @@ TEST(badge_icons_load_distinct_bitmaps) {
     const uint32_t bg  = Theme_getPackedColor(THEME_ROLE_PAGE_BACKGROUND, false);
     SDL_Surface* sComp = renderIconOnBg(ICON_COMPLETE, bg);
     SDL_Surface* sDown = renderIconOnBg(ICON_DOWNLOAD, bg);
-    SDL_Surface* sProg = renderIconOnBg(ICON_IN_PROGRESS, bg);
+    SDL_Surface* sProg = renderIconOnBg(ICON_WAITING, bg);
     SDL_Surface* sPlay = renderIconOnBg(ICON_PLAY, bg);
 
     const SDL_Rect r = {0, 0, SCALE1(14), SCALE1(14)};
@@ -403,14 +403,14 @@ TEST(download_state_badges_and_mid_transfer_precedence) {
     fake.reset();
     fake.addEpisode("g0", "Not Downloaded", 1800, 0, 0, false, false, -1);
     fake.addEpisode("g1", "Queued", 1800, 0, 0, false, false, PODCAST_DOWNLOAD_PENDING);
-    // Partial file on disk during curl transfer must still show ICON_IN_PROGRESS
+    // Partial file on disk during curl transfer must still show ICON_WAITING
     fake.addEpisode("g2", "Downloading With File", 1800, 0, 0, false, true, PODCAST_DOWNLOAD_DOWNLOADING, 45);
     fake.addEpisode("g3", "Downloaded Ready", 1800, 0, 0, false, true, -1);
 
     PageFixture f;
     CHECK(badgeMatches(f.screen, episodeRowRect(0), 0, ICON_DOWNLOAD, true));
-    CHECK(badgeMatches(f.screen, episodeRowRect(1), 0, ICON_IN_PROGRESS, false));
-    CHECK(badgeMatches(f.screen, episodeRowRect(2), 0, ICON_IN_PROGRESS, false));
+    CHECK(badgeMatches(f.screen, episodeRowRect(1), 0, ICON_WAITING, false));
+    CHECK(badgeMatches(f.screen, episodeRowRect(2), 0, ICON_WAITING, false));
     CHECK(badgeMatches(f.screen, episodeRowRect(3), 0, ICON_PLAY, false));
 }
 
@@ -439,7 +439,7 @@ TEST(played_badges_and_subtitles) {
     CHECK(badgeMatches(f.screen, episodeRowRect(1), 1, ICON_COMPLETE, false));
     CHECK(surfaceContainsText(f.screen, episodeRowRect(1), "32:10 | Played", Fonts_getSmall(), false, pageBg));
 
-    CHECK(badgeMatches(f.screen, episodeRowRect(2), 0, ICON_IN_PROGRESS, false));
+    CHECK(badgeMatches(f.screen, episodeRowRect(2), 0, ICON_WAITING, false));
     CHECK(badgeMatches(f.screen, episodeRowRect(2), 1, ICON_COMPLETE, false));
     CHECK(surfaceContainsText(f.screen, episodeRowRect(2), "Queued", Fonts_getSmall(), false, pageBg));
     CHECK(surfaceContainsText(f.screen, episodeRowRect(2), " | Played", Fonts_getSmall(), false, pageBg));
@@ -461,7 +461,7 @@ TEST(played_downloading_and_long_subtitle_preserve_played) {
     const uint32_t selBg  = Theme_getPackedColor(THEME_ROLE_PAGE_BACKGROUND, true);
     const uint32_t pageBg = Theme_getPackedColor(THEME_ROLE_PAGE_BACKGROUND, false);
 
-    CHECK(badgeMatches(f.screen, episodeRowRect(0), 0, ICON_IN_PROGRESS, true));
+    CHECK(badgeMatches(f.screen, episodeRowRect(0), 0, ICON_WAITING, true));
     CHECK(badgeMatches(f.screen, episodeRowRect(0), 1, ICON_COMPLETE, true));
     CHECK(surfaceContainsText(f.screen, episodeRowRect(0), "Played", Fonts_getSmall(), true, selBg));
 
@@ -501,8 +501,8 @@ TEST(poll_refreshes_on_download_complete_and_fail_including_before_first_tick) {
     fake.addEpisode("g2", "Resumes After Complete", 1800, 0, 120, false, false, PODCAST_DOWNLOAD_DOWNLOADING, 50);
 
     PageFixture f;
-    CHECK(badgeMatches(f.screen, episodeRowRect(0), 0, ICON_IN_PROGRESS, true));
-    CHECK(badgeMatches(f.screen, episodeRowRect(1), 0, ICON_IN_PROGRESS, false));
+    CHECK(badgeMatches(f.screen, episodeRowRect(0), 0, ICON_WAITING, true));
+    CHECK(badgeMatches(f.screen, episodeRowRect(1), 0, ICON_WAITING, false));
     CHECK(rightHintFor("A") == "CANCEL");
 
     // Complete g0 before the first 250 ms timer tick
@@ -546,6 +546,27 @@ TEST(cancel_refreshes_row_after_the_partial_file_is_removed) {
     f.waitMs(260);
     CHECK(badgeMatches(f.screen, episodeRowRect(0), 0, ICON_DOWNLOAD, true));
     CHECK(rightHintFor("A") == "DOWNLOAD");
+}
+
+TEST(each_cancel_refreshes_its_row_after_its_partial_file_is_removed) {
+    fake.reset();
+    fake.addEpisode("g0", "First", 1800, 0, 0, false, true, PODCAST_DOWNLOAD_DOWNLOADING, 40);
+    fake.addEpisode("g1", "Second", 1800, 0, 0, false, true, PODCAST_DOWNLOAD_DOWNLOADING, 10);
+
+    PageFixture f;
+    f.tap(input::Button::A);
+    f.tap(input::Button::DpadDown);
+    f.tap(input::Button::A);
+    CHECK(badgeMatches(f.screen, episodeRowRect(0), 0, ICON_PLAY, false));
+    CHECK(badgeMatches(f.screen, episodeRowRect(1), 0, ICON_PLAY, true));
+    // The partial file of the second cancel goes first
+    fake.episodes[1].fileExists = false;
+    f.waitMs(260);
+    CHECK(badgeMatches(f.screen, episodeRowRect(1), 0, ICON_DOWNLOAD, true));
+    f.waitMs(1000);
+    fake.episodes[0].fileExists = false;
+    f.waitMs(260);
+    CHECK(badgeMatches(f.screen, episodeRowRect(0), 0, ICON_DOWNLOAD, false));
 }
 
 TEST(poll_refreshes_scrolled_into_view_download_and_background_playback_completion) {
@@ -650,6 +671,7 @@ int main() {
     RUN(x_toggles_played_badge_and_subtitle);
     RUN(poll_refreshes_on_download_complete_and_fail_including_before_first_tick);
     RUN(cancel_refreshes_row_after_the_partial_file_is_removed);
+    RUN(each_cancel_refreshes_its_row_after_its_partial_file_is_removed);
     RUN(poll_refreshes_scrolled_into_view_download_and_background_playback_completion);
     RUN(poll_refreshes_when_the_episode_becomes_played_after_the_stop);
     RUN(idle_poll_reads_no_episode);

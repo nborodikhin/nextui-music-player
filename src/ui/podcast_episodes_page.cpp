@@ -339,7 +339,7 @@ bool syncEpisodeRow(RichListRowView& row, const PodcastFeed* feed, int feedIndex
     const bool inProgress  = (dlState == PODCAST_DOWNLOAD_PENDING || dlState == PODCAST_DOWNLOAD_DOWNLOADING);
     const bool downloaded  = !inProgress && Podcast_episodeFileExists(const_cast<PodcastFeed*>(feed), epIndex);
     const bool played      = (ep->progress_sec == -1);
-    const IconId statusBadge = inProgress ? ICON_IN_PROGRESS : (downloaded ? ICON_PLAY : ICON_DOWNLOAD);
+    const IconId statusBadge = inProgress ? ICON_WAITING : (downloaded ? ICON_PLAY : ICON_DOWNLOAD);
 
     auto badges = std::static_pointer_cast<EpisodeBadgesView>(row.getRightView());
     if (!badges) {
@@ -587,12 +587,11 @@ private:
     // Returns true while the poll must refresh the rows after a cancel. The last refresh runs
     // after the worker removed the partial file.
     bool isCancelCleanupPending() {
-        if (cancelledEpisode < 0) return false;
+        if (cancelRefreshTicks.empty()) return false;
         PodcastFeed* feed = Podcast_getSubscription(feedIndex);
-        if (!feed || --cancelRefreshTicks <= 0 || !Podcast_episodeFileExists(feed, cancelledEpisode)) {
-            cancelledEpisode   = -1;
-            cancelRefreshTicks = 0;
-        }
+        std::erase_if(cancelRefreshTicks, [feed](auto& entry) {
+            return !feed || --entry.second <= 0 || !Podcast_episodeFileExists(feed, entry.first);
+        });
         return true;
     }
 
@@ -688,8 +687,7 @@ private:
                                                                                     : "Cancel failed",
                        TOAST_DURATION);
             // The worker deletes the partial file after the queue entry is gone
-            cancelRefreshTicks = kCancelRefreshTicks;
-            cancelledEpisode   = selectedEpisodeIndex();
+            cancelRefreshTicks[epIdx] = kCancelRefreshTicks;
             syncVisibleRows();
             updateHints();
             return;
@@ -762,8 +760,8 @@ private:
     bool wasDownloading     = false;
     bool wasPlaying         = false;
     bool refreshAfterStop   = false;
-    int cancelRefreshTicks  = 0;
-    int cancelledEpisode    = -1;
+    // Polls left, for each episode index with a cancel, until the refresh stops
+    std::unordered_map<int, int> cancelRefreshTicks;
     int lastSyncedSelection = -1;
     int lastEpisodeCount    = -1;
     int lastSyncedFirst     = -1;

@@ -26,7 +26,7 @@ typedef enum {
     // The badges of a podcast episode
     ICON_COMPLETE,
     ICON_DOWNLOAD,
-    ICON_IN_PROGRESS,
+    ICON_WAITING,
     ICON_PLAY,
     // The icon of an empty state
     ICON_EMPTY,
