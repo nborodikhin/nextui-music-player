@@ -118,7 +118,12 @@ UiSize UiCompositor::getScreenSize() const {
 }
 
 UiLayoutContext& UiCompositor::beginLayout(UiContext& context) {
-    root.emplace(UiLayoutContext::makeRoot(getScreenSize(), surfaceOnly, context));
+    root.emplace(UiLayoutContext::makeRoot(getScreenSize(), layerMode, context));
+    return *root;
+}
+
+UiLayoutContext& UiCompositor::beginSnapshotLayout(UiContext& context) {
+    root.emplace(UiLayoutContext::makeRoot(getScreenSize(), UiLayerMode::SurfaceOnly, context));
     return *root;
 }
 
@@ -138,8 +143,8 @@ void UiCompositor::clearUsedLayers() {
     clearLayersPending = false;
 }
 
-void UiCompositor::setSurfaceOnly(bool newSurfaceOnly) {
-    surfaceOnly = newSurfaceOnly;
+void UiCompositor::setLayerMode(UiLayerMode mode) {
+    layerMode = mode;
     invalidateAll();
 }
 

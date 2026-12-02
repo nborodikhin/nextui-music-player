@@ -8,7 +8,7 @@
 
 #include "podcast.h"
 #include "toast.h"
-#include "ui/page/list_screen_controller.hpp"
+#include "ui/page/list_page_controller.hpp"
 #include "ui/page/screen_page.hpp"
 #include "ui/view/empty_state_view.hpp"
 #include "ui/view/list_adapter.hpp"
@@ -159,7 +159,7 @@ private:
 };
 
 class PodcastDownloadsPageImpl final : public ScreenPageImpl<PodcastDownloadsPage, ListScreenView>,
-                                       private ListScreenListener {
+                                       private ListPageListener {
 public:
     PodcastDownloadsPageImpl() : ScreenPageImpl("Downloads") {
         emptyState.setMessage("No downloads");
@@ -167,7 +167,7 @@ public:
     }
 
     std::span<const ButtonRequest> getButtonRequests() const override {
-        return ListScreenController::getButtonRequests();
+        return ListPageController::getButtonRequests();
     }
 
     HelpId getHelpId() const override { return HELP_PODCAST_DOWNLOADS; }
@@ -310,7 +310,7 @@ private:
 
     DownloadQueueAdapter adapter;
     EmptyStateView emptyState;
-    ListScreenController list{getScreenView(), getScheduler(), *this};
+    ListPageController list{getScreenView(), getScheduler(), *this};
     int lastCount    = -1;
     int lastSpeedBps = 0;
     int lastEtaSec   = 0;

@@ -139,7 +139,7 @@ struct DialogFixture {
         stack.tickInput();
         stack.tickPages();
         stack.layout(compositor);
-        if (compositor.isSurfaceOnly()) dialogDrawn = true;
+        if (compositor.getLayerMode() == UiLayerMode::AboveSurface) dialogDrawn = true;
         stack.endFrame();
         stack.beginPoll();
         now += stepMs;

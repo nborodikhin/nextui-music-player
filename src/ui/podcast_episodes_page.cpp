@@ -10,7 +10,7 @@
 #include "background.h"
 #include "podcast.h"
 #include "toast.h"
-#include "ui/page/list_screen_controller.hpp"
+#include "ui/page/list_page_controller.hpp"
 #include "ui/page/screen_page.hpp"
 #include "ui/podcast_playing_page.hpp"
 #include "ui/view/list_adapter.hpp"
@@ -463,13 +463,13 @@ std::string feedTitle(int feedIndex) {
 }
 
 class PodcastEpisodesPageImpl final : public ScreenPageImpl<PodcastEpisodesPage, ListScreenView>,
-                                      private ListScreenListener {
+                                      private ListPageListener {
 public:
     explicit PodcastEpisodesPageImpl(int feedIndex)
         : ScreenPageImpl(feedTitle(feedIndex)), feedIndex(feedIndex), adapter(feedIndex) {}
 
     std::span<const ButtonRequest> getButtonRequests() const override {
-        return ListScreenController::getButtonRequests();
+        return ListPageController::getButtonRequests();
     }
 
     HelpId getHelpId() const override { return HELP_PODCAST_EPISODES; }
@@ -756,7 +756,7 @@ private:
 
     int feedIndex;
     EpisodesAdapter adapter;
-    ListScreenController list{getScreenView(), getScheduler(), *this};
+    ListPageController list{getScreenView(), getScheduler(), *this};
     bool wasDownloading     = false;
     bool wasPlaying         = false;
     bool refreshAfterStop   = false;

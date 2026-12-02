@@ -1,5 +1,6 @@
-// Tests for src/ui/page/list_screen_controller.cpp - the cursor buttons of a list screen, the call of
-// Left and Right to the page, and the selection that the page knows.
+// Tests for src/ui/page/list_page_controller.cpp - the cursor buttons of a list screen, the call of
+// Left and Right to the page, and the selection that the page knows. Also tests the list of a
+// dialog, src/ui/view/list_dialog_view.cpp, which only the controller moves.
 //
 // The layer is a test double of ui_layers.c, as in test_ui_views.cpp.
 
@@ -7,12 +8,14 @@
 #include <SDL2/SDL_ttf.h>
 
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <vector>
 
 #include "test.h"
-#include "ui/page/list_screen_controller.hpp"
+#include "ui/page/list_page_controller.hpp"
 #include "ui/page/page_context.hpp"
+#include "ui/view/list_dialog_view.hpp"
 #include "ui/view/list_screen_view.hpp"
 #include "ui/view/ui_compositor.hpp"
 #include "ui_layers.h"
@@ -69,7 +72,7 @@ public:
     }
 };
 
-class TestListener : public ListScreenListener {
+class TestListener : public ListPageListener {
 public:
     bool onLeftRight(int listItemPosition, HorizontalDirection direction, bool isRepeat) override {
         leftRightCalls.push_back({listItemPosition, direction, isRepeat});
@@ -102,7 +105,7 @@ struct Fixture {
     TestAdapter adapter;
     ListScreenView view;
     TestListener listener;
-    ListScreenController controller{view, scheduler, listener};
+    ListPageController controller{view, scheduler, listener};
     uint32_t elapsed = 0;
 
     explicit Fixture(std::vector<long> ids = {1, 2, 3, 4, 5, 6}) {
@@ -278,6 +281,105 @@ TEST(test_controller_gives_the_items_of_the_list) {
     CHECK_EQ_SZ(f.item(4).id, 5u);
 }
 
+
+// The list of a dialog
+
+constexpr int kDialogScreenH = 600;
+
+/** A dialog list on a screen, operated by its controller */
+struct DialogFixture {
+    SDL_Surface* screen = SDL_CreateRGBSurfaceWithFormat(0, kScreenW, kDialogScreenH, 32, SDL_PIXELFORMAT_ARGB8888);
+    UiCompositor compositor;
+    std::unique_ptr<PageContext> context = PageContext::create(compositor);
+    OwnerScheduler scheduler{1};
+    TestAdapter adapter;
+    ListDialogView view{SCALE1(260)};
+    TestListener listener;
+    ListPageController controller{view, scheduler, listener};
+
+    explicit DialogFixture(int count) {
+        compositor.setScreen(screen);
+        scheduler.setContext(*context);
+        for (long id = 1; id <= count; id++) adapter.ids.push_back(id);
+        view.setAdapter(adapter);
+        controller.notifyDataChanged();
+        layout();
+        controller.start();
+    }
+    ~DialogFixture() { SDL_FreeSurface(screen); }
+
+    /** The layout of the view: the dialog, the up indicator and the down indicator */
+    const UiLayoutContext* root = nullptr;
+
+    void layout() {
+        UiLayoutContext& top = compositor.beginLayout(*context);
+        root                 = &top.layoutChild(view, SDL_Rect{0, 0, kScreenW, kDialogScreenH});
+    }
+
+    const UiLayoutContext& child(const UiLayoutContext& parent, size_t index) const {
+        return *std::next(parent.getChildren().begin(), static_cast<long>(index));
+    }
+    /** The frame of the dialog: its first child */
+    SDL_Rect frame() const { return child(child(*root, 0), 0).getScreenRect(); }
+    /** The rows: the content of the dialog, after the frame and the title */
+    SDL_Rect rows() const { return child(child(*root, 0), 2).getScreenRect(); }
+    bool upShows() const { return child(*root, 1).getView()->isVisible(); }
+    bool downShows() const { return child(*root, 2).getView()->isVisible(); }
+    SDL_Rect down() const { return child(*root, 2).getScreenRect(); }
+
+    bool press(Button button) { return controller.onButtonEvent(ButtonEvent{0, event::ShortPress{button}}); }
+};
+
+/** Returns the room that a dialog gives its rows on the screen of the fixture */
+int getDialogRoom() {
+    DialogFixture empty(0);
+    return kDialogScreenH - 2 * SCALE1(PADDING) - empty.frame().h;
+}
+
+TEST(test_dialog_with_few_rows_is_as_high_as_its_rows) {
+    const int room = getDialogRoom();
+    DialogFixture empty(0);
+    DialogFixture f(3);
+    CHECK_EQ_INT(f.rows().h, 30);
+    CHECK_EQ_INT(f.frame().h, empty.frame().h + 30);
+    CHECK(30 < room);
+    CHECK(!f.upShows());
+    CHECK(!f.downShows());
+}
+
+TEST(test_dialog_with_more_rows_than_the_room_shows_whole_rows_and_the_down_indicator) {
+    const int room = getDialogRoom();
+    DialogFixture f(room / 10 + 5);
+    const int indicatorHeight = f.down().h;
+    const int listHeight      = f.rows().h - indicatorHeight;
+    CHECK(f.rows().h <= room);
+    CHECK_EQ_INT(listHeight % 10, 0);
+    CHECK(listHeight + 10 + indicatorHeight > room);
+    CHECK(f.downShows());
+    CHECK(!f.upShows());
+    // The down indicator sits directly under the last row
+    CHECK_EQ_INT(f.down().y, f.rows().y + listHeight);
+}
+
+TEST(test_dialog_keeps_its_height_when_the_cursor_goes_to_the_last_row) {
+    DialogFixture f(getDialogRoom() / 10 + 5);
+    const SDL_Rect before = f.frame();
+    CHECK(f.press(Button::DpadUp));
+    CHECK_EQ_INT(f.controller.getSelectedIndex(), static_cast<int>(f.adapter.ids.size()) - 1);
+    f.layout();
+    CHECK(f.upShows());
+    CHECK(!f.downShows());
+    CHECK_EQ_INT(f.frame().h, before.h);
+    CHECK_EQ_INT(f.frame().y, before.y);
+}
+
+TEST(test_dialog_start_starts_the_wait_before_the_selected_row_scrolls) {
+    DialogFixture f(3);
+    f.context->startFrame(SCROLL_START_DELAY, SCROLL_START_DELAY);
+    f.context->runFrameTasks();
+    CHECK(static_cast<TestItem&>(f.controller.getItemView(0)).scrolling);
+}
+
 }  // namespace
 
 int main() {
@@ -316,6 +418,10 @@ int main() {
     RUN(test_set_selection_restarts_the_row_and_gives_the_new_selection);
     RUN(test_set_selection_of_the_shown_selection_gives_nothing);
     RUN(test_controller_gives_the_items_of_the_list);
+    RUN(test_dialog_with_few_rows_is_as_high_as_its_rows);
+    RUN(test_dialog_with_more_rows_than_the_room_shows_whole_rows_and_the_down_indicator);
+    RUN(test_dialog_keeps_its_height_when_the_cursor_goes_to_the_last_row);
+    RUN(test_dialog_start_starts_the_wait_before_the_selected_row_scrolls);
     Fonts_unload();
     TTF_CloseFont(testFont);
     TTF_Quit();

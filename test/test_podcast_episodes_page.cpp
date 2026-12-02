@@ -256,7 +256,7 @@ struct PageFixture {
     uint32_t now = 0;
 
     PageFixture() {
-        compositor.setSurfaceOnly(true);
+        compositor.setLayerMode(UiLayerMode::SurfaceOnly);
         compositor.setScreen(screen);
         stack.start(PodcastEpisodesPage{0}.createPageImpl(), compositor);
         stack.startFrame(now);
@@ -310,7 +310,7 @@ SDL_Surface* renderIconOnBg(IconId id, uint32_t bgPacked) {
     SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, sz, sz, 32, SDL_PIXELFORMAT_ARGB8888);
     SDL_FillRect(surf, nullptr, bgPacked);
     UiCompositor comp;
-    comp.setSurfaceOnly(true);
+    comp.setLayerMode(UiLayerMode::SurfaceOnly);
     comp.setScreen(surf);
     std::unique_ptr<PageContext> ctx = PageContext::create(comp);
     IconView icon(id);
@@ -360,7 +360,7 @@ bool surfaceContainsText(SDL_Surface* screen, const SDL_Rect& area, const std::s
     SDL_Surface* ref = SDL_CreateRGBSurfaceWithFormat(0, 400, TTF_FontHeight(font), 32, SDL_PIXELFORMAT_ARGB8888);
     SDL_FillRect(ref, nullptr, bgPacked);
     UiCompositor comp;
-    comp.setSurfaceOnly(true);
+    comp.setLayerMode(UiLayerMode::SurfaceOnly);
     comp.setScreen(ref);
     std::unique_ptr<PageContext> ctx = PageContext::create(comp);
     const UiSize sz                  = comp.beginLayout(*ctx).layoutChild(tv, SDL_Rect{0, 0, 400, ref->h}).getSize();

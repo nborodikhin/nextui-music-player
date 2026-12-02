@@ -5,16 +5,19 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "help_screen.h"
 #include "input/input_events.hpp"
-#include "ui/page/list_screen_controller.hpp"
+#include "ui/page/list_page_controller.hpp"
 #include "ui/page/screen_page.hpp"
 #include "ui/view/list_adapter.hpp"
+#include "ui/view/empty_state_view.hpp"
 #include "ui/view/list_screen_view.hpp"
+#include "ui_icons.h"
 
 class MenuRowView;
 
@@ -28,6 +31,8 @@ struct MenuRow {
     std::string value;
     std::function<void()> onSelect;
     std::function<void(HorizontalDirection)> onChange;
+    /** An icon before the label, in the color of the label. None by default. */
+    std::optional<IconId> icon;
 };
 
 /** What the owner of the list does when a MenuAdapter reads its rows again. */
@@ -95,7 +100,7 @@ private:
  */
 template <class Page>
 class MenuPageImpl : public ScreenPageImpl<Page, ListScreenView>,
-                     private ListScreenListener,
+                     private ListPageListener,
                      private MenuAdapterListener {
 protected:
     MenuPageImpl(const std::string& title, HelpId helpId) : ScreenPageImpl<Page, ListScreenView>(title), helpId(helpId) {
@@ -104,7 +109,7 @@ protected:
 
     /** Returns the repeats of the cursor buttons. A page with more requests adds these to its own. */
     std::span<const input::ButtonRequest> getButtonRequests() const override {
-        return ListScreenController::getButtonRequests();
+        return ListPageController::getButtonRequests();
     }
 
     /** Returns the help id of the constructor. */
@@ -120,6 +125,14 @@ protected:
         showHints();
     }
 
+    /** Selects the row with `id`. Does nothing when the menu has no such row. */
+    void setSelectedRow(long id) {
+        if (!adapter) return;
+        for (int index = 0; index < adapter->getCount(); index++) {
+            if (adapter->getRow(index).id == id) list.setSelectedIndex(index);
+        }
+    }
+
     /** Returns the selected row, or null for an empty menu. */
     const MenuRow* getSelectedRow() const {
         if (!adapter) return nullptr;
@@ -132,6 +145,18 @@ protected:
     void setBackText(const char* text) {
         openHints[1]   = text;
         changeHints[1] = text;
+    }
+
+    /** Sets the text of the A hint of a row with no value, before the page shows. The default is OPEN. */
+    void setSelectText(const char* text) { openHints[3] = text; }
+
+    /**
+     * Shows `emptyState` in place of the rows while the menu has no row, with `emptyHints` at the
+     * right in place of the hints of a row. The page keeps both alive. Call before the page shows.
+     */
+    void setEmptyState(EmptyStateView& emptyState, const char* const* emptyHints) {
+        this->getScreenView().setEmptyState(&emptyState);
+        this->emptyHints = emptyHints;
     }
 
     /** Called for B. The default closes the page. */
@@ -184,7 +209,11 @@ private:
 
     void onSelectionChanged(int) override { showHints(); }
 
-    void onRowsChanged() override { list.notifyDataChanged(); }
+    void onRowsChanged() override {
+        list.notifyDataChanged();
+        // The count can change to 0 or from 0
+        showHints();
+    }
 
     void onRowChanged(int index) override {
         if (index == list.getSelectedIndex()) list.restartRowScrolling();
@@ -194,14 +223,18 @@ private:
     void showHints() {
         const MenuRow* row  = getSelectedRow();
         const bool hasValue = row && row->onChange;
-        this->getScreenView().getButtonHintsView().setHints(kLeftHints, hasValue ? changeHints.data() : openHints.data());
+        const char* const* rightHints = hasValue ? changeHints.data() : openHints.data();
+        if (emptyHints && (!adapter || adapter->getCount() == 0)) rightHints = emptyHints;
+        this->getScreenView().getButtonHintsView().setHints(kLeftHints, rightHints);
     }
 
     HelpId helpId;
     std::array<const char*, 5> openHints   = {"B", "BACK", "A", "OPEN", nullptr};
     std::array<const char*, 5> changeHints = {"B", "BACK", "LEFT/RIGHT", "CHANGE", nullptr};
     MenuAdapter* adapter = nullptr;
-    ListScreenController list{this->getScreenView(), this->getScheduler(), *this};
+    /** The right hints while the menu has no row, or null for the hints of a row */
+    const char* const* emptyHints = nullptr;
+    ListPageController list{this->getScreenView(), this->getScheduler(), *this};
 };
 
 #endif

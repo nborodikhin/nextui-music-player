@@ -2,7 +2,6 @@
 
 #include "defines.h"
 #include "api.h"
-#include "add_to_playlist.h"
 #include "album_art.h"
 #include "help_screen.h"
 #include "lyrics.h"
@@ -99,20 +98,6 @@ ModuleExitReason MusicPlayingModule_run(DisplayContext* display, bool* queue_end
             // The art of the new track can take the address and the size of the old art
             cleanup_album_art_background();
             dirty = 1;
-        }
-
-        // Handle add-to-playlist dialog overlay
-        if (AddToPlaylist_isActive()) {
-            if (AddToPlaylist_handleInput()) {
-                // Dialog closed — skip rest of input to avoid double-handling buttons
-                dirty = 1;
-                continue;
-            }
-            // Dialog covers entire screen, no need to render underlying content
-            AddToPlaylist_render(screen);
-            ModuleCommon_markSurfaceDrawn();
-            ModuleCommon_frameEnd(screen);
-            continue;
         }
 
         // Handle global input (skip if screen off or hint active)

@@ -10,7 +10,7 @@
 #include "radio.h"
 #include "toast.h"
 #include "ui/confirm_dialog_page.hpp"
-#include "ui/page/list_screen_controller.hpp"
+#include "ui/page/list_page_controller.hpp"
 #include "ui/radio_manage_page.hpp"
 #include "ui/radio_playing_page.hpp"
 #include "ui/view/empty_state_view.hpp"
@@ -87,7 +87,7 @@ private:
 };
 
 class RadioPageImpl final : public ScreenPageImpl<RadioPage, ListScreenView>,
-                            private ListScreenListener,
+                            private ListPageListener,
                             private MenuAdapterListener {
 public:
     RadioPageImpl() : ScreenPageImpl("Online Radio") {
@@ -101,7 +101,7 @@ public:
     }
 
     std::span<const ButtonRequest> getButtonRequests() const override {
-        return ListScreenController::getButtonRequests();
+        return ListPageController::getButtonRequests();
     }
 
     HelpId getHelpId() const override { return HELP_RADIO_LIST; }
@@ -230,7 +230,7 @@ private:
     EmptyStateView emptyState;
     TextView noteFirst{Fonts_getTiny(), true};
     TextView noteSecond{Fonts_getTiny(), true};
-    ListScreenController list{getScreenView(), getScheduler(), *this};
+    ListPageController list{getScreenView(), getScheduler(), *this};
     bool radioReady = false;
 };
 

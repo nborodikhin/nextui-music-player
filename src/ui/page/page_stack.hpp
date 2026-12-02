@@ -12,6 +12,7 @@
 #include "input/input_manager.hpp"
 #include "ui/page/activity_clock.hpp"
 #include "ui/page/page_context.hpp"
+#include "ui/view/ui_size.hpp"
 #include "ui/page/ui_page.hpp"
 #include "ui/view/snapshot_view.hpp"
 #include "ui/view/ui_compositor.hpp"
@@ -81,8 +82,9 @@ public:
     /**
      * Lays out the top page. A dialog shows over a dimmed snapshot of the page under it, thus
      * that page is not laid out while it is paused. The stack takes the snapshot when the dialog
-     * becomes the top, and again after a new context. While a dialog is the top, the whole frame
-     * goes on the regular surface.
+     * first becomes the top, and again after a screen of a new size. The dialog keeps it until it
+     * closes. The snapshot is on the regular surface. While a dialog is the top, its views use the
+     * regular surface and the layers above it.
      */
     void layout(UiCompositor& compositor);
 
@@ -152,6 +154,9 @@ private:
     struct PageEntry {
         std::unique_ptr<PageContext> context;
         ActivityClock clock;
+        /** The dimmed page under a dialog. A full-screen page has none. */
+        std::unique_ptr<SnapshotView> snapshot;
+        UiSize snapshotSize{};
         // The last member, thus a page is destroyed before its context
         std::unique_ptr<UiPageImplBase> page;
     };
@@ -174,9 +179,6 @@ private:
     std::function<void()> openQuit;
     std::function<void()> onScreenChange;
     uint32_t frameTime = 0;
-    SnapshotView snapshot;
-    /** The snapshot does not show the page under the top dialog */
-    bool snapshotStale = true;
     SDL_Color dimColor{};
 };
 

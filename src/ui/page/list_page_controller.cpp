@@ -1,4 +1,4 @@
-#include "ui/page/list_screen_controller.hpp"
+#include "ui/page/list_page_controller.hpp"
 
 #include <array>
 #include <optional>
@@ -39,25 +39,28 @@ void restartScrolling(UiTaskScheduler& scheduler, View& view, TaskId& start) {
 
 }  // namespace
 
-ListScreenController::ListScreenController(ListScreenView& view, UiTaskScheduler& scheduler,
-                                           ListScreenListener& listener)
-    : view(view), scheduler(scheduler), listener(listener) {}
+ListPageController::ListPageController(ListScreenView& view, UiTaskScheduler& scheduler,
+                                       ListPageListener& listener)
+    : list(view.listView), screen(&view), scheduler(scheduler), listener(listener) {}
 
-std::span<const ButtonRequest> ListScreenController::getButtonRequests() {
+ListPageController::ListPageController(ListDialogView& view, UiTaskScheduler& scheduler,
+                                       ListPageListener& listener)
+    : list(view.rows.listView), screen(nullptr), scheduler(scheduler), listener(listener) {}
+
+std::span<const ButtonRequest> ListPageController::getButtonRequests() {
     return kRequests;
 }
 
-void ListScreenController::start() {
-    view.start();
+void ListPageController::start() {
+    if (screen) screen->start();
     shownIndex = -1;
     showSelection();
 }
 
-bool ListScreenController::onButtonEvent(const ButtonEvent& event) {
+bool ListPageController::onButtonEvent(const ButtonEvent& event) {
     const std::optional<Button> button = getPressedButton(event);
     if (!button) return false;
     const bool isRepeat = std::holds_alternative<event::Repeat>(event.kind);
-    ListView& list      = view.listView;
     bool moved          = false;
     switch (*button) {
         case Button::DpadUp:
@@ -81,38 +84,37 @@ bool ListScreenController::onButtonEvent(const ButtonEvent& event) {
     return true;
 }
 
-void ListScreenController::notifyDataChanged() {
-    view.listView.notifyDataChanged();
+void ListPageController::notifyDataChanged() {
+    list.notifyDataChanged();
     showSelection();
 }
 
-int ListScreenController::getSelectedIndex() const {
-    return view.listView.getSelectedIndex();
+int ListPageController::getSelectedIndex() const {
+    return list.getSelectedIndex();
 }
 
-int ListScreenController::getFirstVisibleIndex() const {
-    return view.listView.getFirstVisibleIndex();
+int ListPageController::getFirstVisibleIndex() const {
+    return list.getFirstVisibleIndex();
 }
 
-int ListScreenController::getLastVisibleIndex() const {
-    return view.listView.getLastVisibleIndex();
+int ListPageController::getLastVisibleIndex() const {
+    return list.getLastVisibleIndex();
 }
 
-void ListScreenController::setSelectedIndex(int index, bool center) {
-    view.listView.setSelectedIndex(index, center);
+void ListPageController::setSelectedIndex(int index, bool center) {
+    list.setSelectedIndex(index, center);
     showSelection();
 }
 
-int ListScreenController::getItemCount() const {
-    return view.listView.getItemCount();
+int ListPageController::getItemCount() const {
+    return list.getItemCount();
 }
 
-ListItemView& ListScreenController::getItemView(int index) {
-    return view.listView.getItemView(index);
+ListItemView& ListPageController::getItemView(int index) {
+    return list.getItemView(index);
 }
 
-void ListScreenController::restartRowScrolling() {
-    ListView& list  = view.listView;
+void ListPageController::restartRowScrolling() {
     const int index = list.getSelectedIndex();
     if (index < 0) {
         scheduler.cancelTask(rowStart);
@@ -121,8 +123,7 @@ void ListScreenController::restartRowScrolling() {
     restartScrolling(scheduler, list.getItemView(index), rowStart);
 }
 
-void ListScreenController::showSelection() {
-    const ListView& list = view.listView;
+void ListPageController::showSelection() {
     const int index      = list.getSelectedIndex();
     const long id        = index >= 0 ? list.getItemId(index) : 0;
     if (index == shownIndex && id == shownId) return;

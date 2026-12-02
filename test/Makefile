@@ -126,7 +126,7 @@ TESTS   += $(BIN)/test_ui_music_playing
 # The views draw with SDL_ttf and the assets of the platform, thus their test links the
 # objects of the desktop build as the three above do. It gives a test double of ui_layers.c.
 TESTS   += $(BIN)/test_ui_views
-TESTS   += $(BIN)/test_list_screen_controller
+TESTS   += $(BIN)/test_list_page_controller
 TESTS   += $(BIN)/test_menu_page
 # The Wi-Fi dialog links the same objects, with test doubles of wifi.c and toast.c in place of theirs.
 TESTS   += $(BIN)/test_wifi_dialog
@@ -518,9 +518,9 @@ $(BIN)/test_podcast_episodes_page: test_podcast_episodes_page.cpp $(SRC)/ui/podc
 	      | grep -v -e musicplayer.o -e ui_layers.o -e /wifi.o -e /toast.o -e /background.o -e /podcast.o -e /ui_podcast.o -e /module_podcast.o -e /ui_podcast_playing.o -e /podcast_page.o -e /podcast_downloads_page.o -e /podcast_search_page.o -e /podcast_manage_page.o -e /now_playing_page.o -e /main_menu_page.o -e /button_hints_view.o -e /status_group_view.o) \
 	  $(DESKTOP_BUILD)/version_string.o $(DESKTOP_LIBS)
 
-$(BIN)/test_list_screen_controller: test_list_screen_controller.cpp $(SRC)/ui/page/list_screen_controller.hpp \
-                                    $(SRC)/ui/view/list_view.hpp $(SRC)/ui/view/list_item_view.hpp test.h $(DESKTOP_STAMP) | $(BIN)
-	$(CXX) $(CXXFLAGS) $(INC) $(DESKTOP_INC) -c -o $@.o test_list_screen_controller.cpp
+$(BIN)/test_list_page_controller: test_list_page_controller.cpp $(SRC)/ui/page/list_page_controller.hpp \
+                                    $(SRC)/ui/view/list_dialog_view.hpp $(SRC)/ui/view/list_view.hpp $(SRC)/ui/view/list_item_view.hpp test.h $(DESKTOP_STAMP) | $(BIN)
+	$(CXX) $(CXXFLAGS) $(INC) $(DESKTOP_INC) -c -o $@.o test_list_page_controller.cpp
 	$(CXX) -o $@ $@.o \
 	  $$(ls $(DESKTOP_OBJ)/*.o $(DESKTOP_OBJ)/input/*.o $(DESKTOP_OBJ)/ui/*.o $(DESKTOP_OBJ)/ui/page/*.o $(DESKTOP_OBJ)/ui/view/*.o $(DESKTOP_OBJ)/audio/*.o \
 	        $(DESKTOP_OBJ)/include/*/*.o $(DESKTOP_OBJ)/ext/*/*/*.o \

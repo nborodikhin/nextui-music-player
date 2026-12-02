@@ -12,7 +12,7 @@
 #include "podcast.h"
 #include "toast.h"
 #include "ui/confirm_dialog_page.hpp"
-#include "ui/page/list_screen_controller.hpp"
+#include "ui/page/list_page_controller.hpp"
 #include "ui/page/screen_page.hpp"
 #include "ui/podcast_downloads_page.hpp"
 #include "ui/podcast_episodes_page.hpp"
@@ -225,7 +225,7 @@ private:
     mutable std::unordered_map<std::string, long> ids;
 };
 
-class PodcastPageImpl final : public ScreenPageImpl<PodcastPage, ListScreenView>, private ListScreenListener {
+class PodcastPageImpl final : public ScreenPageImpl<PodcastPage, ListScreenView>, private ListPageListener {
 public:
     PodcastPageImpl() : ScreenPageImpl("Podcasts") {
         emptyState.setMessage("No podcasts subscribed");
@@ -234,7 +234,7 @@ public:
     }
 
     std::span<const ButtonRequest> getButtonRequests() const override {
-        return ListScreenController::getButtonRequests();
+        return ListPageController::getButtonRequests();
     }
 
     HelpId getHelpId() const override { return HELP_PODCAST_MENU; }
@@ -443,7 +443,7 @@ private:
 
     PodcastHomeAdapter adapter;
     EmptyStateView emptyState;
-    ListScreenController list{getScreenView(), getScheduler(), *this};
+    ListPageController list{getScreenView(), getScheduler(), *this};
     int lastDlCount = -1;
     std::vector<std::string> lastClKeys;
 };

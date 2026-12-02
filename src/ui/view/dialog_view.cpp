@@ -36,7 +36,7 @@ void DialogFrameView::draw(UiDrawContext& context) {
 DialogView::DialogView(int width, Alignment alignment, TTF_Font* titleFont, TTF_Font* hintFont)
     : width(width), alignment(alignment), title(titleFont, true), hint(hintFont, true) {
     title.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
-    hint.setColor(Theme_getColor(THEME_ROLE_SECONDARY, false));
+    hint.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
 }
 
 void DialogView::layout(UiLayoutContext& context) {
@@ -48,8 +48,11 @@ void DialogView::layout(UiLayoutContext& context) {
     const int textWidth       = width - 2 * padding;
     const int titleHeight = measuring.layoutChild(title, SDL_Rect{0, 0, textWidth, space.h}).getSize().h;
     const int hintHeight  = measuring.layoutChild(hint, SDL_Rect{0, 0, textWidth, space.h}).getSize().h;
+    // The content gets the height that the dialog leaves inside the margins of the screen
+    const int chrome      = top + titleHeight + gap + gap + hintHeight + gap;
+    const int contentRoom = std::max(0, space.h - 2 * SCALE1(PADDING) - chrome);
     const UiSize contentSize =
-        content ? measuring.layoutChild(*content, SDL_Rect{0, 0, textWidth, space.h}).getSize() : UiSize{};
+        content ? measuring.layoutChild(*content, SDL_Rect{0, 0, textWidth, contentRoom}).getSize() : UiSize{};
     const int contentHeight = contentSize.h;
     const int bodyHeight = content ? contentHeight + gap : 0;
     const int height      = top + titleHeight + gap + bodyHeight + hintHeight + gap;
@@ -73,7 +76,8 @@ void DialogView::layoutText(UiLayoutContext& context, UiLayoutContext& measuring
     const int padding   = SCALE1(15);
     const int textWidth = surface.w - 2 * padding;
     const UiSize size   = measuring.layoutChild(text, SDL_Rect{0, 0, textWidth, surface.h}).getSize();
-    const int x = alignment == Alignment::Center ? surface.x + (surface.w - size.w) / 2 : surface.x + padding;
+    // The title and the hint are in the middle in each dialog
+    const int x = surface.x + (surface.w - size.w) / 2;
     // The same width as the measure, thus a text with an ellipsis does not render again
     context.layoutChild(text, SDL_Rect{x, y, textWidth, size.h});
 }

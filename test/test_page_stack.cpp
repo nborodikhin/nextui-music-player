@@ -437,14 +437,48 @@ TEST(exit_then_open_in_one_frame_quits) {
     CHECK(!hasLine("next enter"));
 }
 
-TEST(dialog_cannot_open_a_page) {
+TEST(dialog_cannot_open_a_dialog) {
     StackFixture f(makePage("main"));
     f.stack.open(makePage("dialog", PageKind::Dialog));
     f.endFrame();
+    f.stack.open(makePage("second", PageKind::Dialog));
+    f.endFrame();
+    CHECK(!hasLine("second enter"));
+    CHECK(f.stack.isDialogOnTop());
+}
+
+TEST(dialog_opens_a_full_screen_page_and_is_the_top_again_after_it) {
+    StackFixture f(makePage("main"));
+    f.stack.open(makePage("dialog", PageKind::Dialog));
+    f.endFrame();
+    pageLog.clear();
+    hiddenLog.clear();
     f.stack.open(makePage("next"));
     f.endFrame();
-    CHECK(!hasLine("next enter"));
+    CHECK(isLog({"dialog reset", "dialog pause", "next enter"}));
+    CHECK(hiddenLog == (std::vector<std::string>{"dialog", "main"}));
+    CHECK(!f.stack.isDialogOnTop());
+    pageLog.clear();
+    static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop())->doClose();
+    f.endFrame();
+    CHECK(isLog({"next reset", "next exit", "dialog resume"}));
     CHECK(f.stack.isDialogOnTop());
+}
+
+TEST(dialog_gets_the_result_of_its_full_screen_page_before_it_resumes) {
+    StackFixture f(makePage("main"));
+    f.stack.open(makePage("dialog", PageKind::Dialog));
+    f.endFrame();
+    ResultPage next;
+    next.name = "next";
+    static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop())
+        ->navigator()
+        .openForResult(next, [](const int& result) { pageLog.push_back("callback " + std::to_string(result)); });
+    f.endFrame();
+    pageLog.clear();
+    static_cast<TestPageImpl<ResultPage>*>(f.stack.getTop())->doFinish(7);
+    f.endFrame();
+    CHECK(isLog({"next reset", "next exit", "callback 7", "dialog resume"}));
 }
 
 TEST(fullscreen_page_that_opens_or_closes_changes_the_screen) {
@@ -604,6 +638,14 @@ struct LegacyFixture {
 
     uint32_t getScreenPixel() const { return *static_cast<const uint32_t*>(host.screen->pixels); }
 
+    /** Gives the stack a new screen of `width` by `height` */
+    void setNewScreen(int width, int height) {
+        SDL_FreeSurface(host.screen);
+        host.screen = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_ARGB8888);
+        compositor.setScreen(host.screen);
+        stack.setScreen(compositor);
+    }
+
     ~LegacyFixture() {
         stack.closeAll();
         SDL_FreeSurface(host.screen);
@@ -630,7 +672,7 @@ struct LegacyFixture {
 }  // namespace
 
 // The stack lays out the page under a dialog one time, for its snapshot, and again only after a
-// new context
+// screen of a new size
 TEST(paused_page_is_not_laid_out) {
     LegacyFixture f;
     f.drawFrame();
@@ -641,7 +683,11 @@ TEST(paused_page_is_not_laid_out) {
     f.drawFrame();
     CHECK(layoutLog == (std::vector<std::string>{"main", "dialog", "dialog"}));
     layoutLog.clear();
-    f.stack.setScreen(f.compositor);
+    f.setNewScreen(40, 20);
+    f.drawFrame();
+    CHECK(layoutLog == (std::vector<std::string>{"dialog"}));
+    layoutLog.clear();
+    f.setNewScreen(60, 30);
     f.drawFrame();
     CHECK(layoutLog == (std::vector<std::string>{"main", "dialog"}));
 }
@@ -681,6 +727,21 @@ TEST(closed_dialog_refreshes_the_status_group) {
     static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop())->doClose();
     f.stack.endFrame();
     CHECK(InputState::getInstance().isStatusChanged());
+}
+
+// A dialog draws on the surface and the layers above it, and a full-screen page on each layer
+TEST(dialog_uses_the_layers_above_the_surface) {
+    LegacyFixture f;
+    f.drawFrame();
+    CHECK(f.compositor.getLayerMode() == UiLayerMode::AllLayers);
+    f.stack.open(makePage("dialog", PageKind::Dialog));
+    f.stack.endFrame();
+    f.drawFrame();
+    CHECK(f.compositor.getLayerMode() == UiLayerMode::AboveSurface);
+    static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop())->doClose();
+    f.stack.endFrame();
+    f.drawFrame();
+    CHECK(f.compositor.getLayerMode() == UiLayerMode::AllLayers);
 }
 
 // The page under a dialog shows as its snapshot with the dim over it, and in full after the close
@@ -789,6 +850,115 @@ TEST(legacy_module_that_quits_gives_no_result) {
     CHECK(runLegacyModuleOfStack(f.stack, f.compositor, f.host, nullptr));
     CHECK(!hasLine("callback station"));
     CHECK(f.host.quitRequested);
+}
+
+// The keyboard over a dialog: the result reaches the dialog before it resumes, and the dialog
+// shows over the snapshot that it had before
+TEST(legacy_module_over_a_dialog_gives_its_result_and_keeps_the_snapshot) {
+    LegacyFixture f;
+    f.drawFrame();
+    f.stack.open(makePage("dialog", PageKind::Dialog));
+    f.stack.endFrame();
+    f.drawFrame();
+    LegacyResultPage page;
+    page.run = [](std::string& text) {
+        text.clear();
+        return MODULE_EXIT_TO_MENU;
+    };
+    static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop())
+        ->navigator()
+        .openForResult(page, [](const std::string& result) { pageLog.push_back("callback [" + result + "]"); });
+    f.stack.endFrame();
+    pageLog.clear();
+    CHECK(runLegacyModuleOfStack(f.stack, f.compositor, f.host, nullptr));
+    CHECK(isLog({"before module", "after module", "legacy exit", "callback []", "dialog resume"}));
+    CHECK(f.stack.isDialogOnTop());
+    layoutLog.clear();
+    f.drawFrame();
+    CHECK(layoutLog == (std::vector<std::string>{"dialog"}));
+}
+
+// The page under a dialog does not change while a full-screen page covers the dialog
+TEST(full_screen_page_over_a_dialog_keeps_the_snapshot) {
+    LegacyFixture f;
+    f.drawFrame();
+    f.stack.open(makePage("dialog", PageKind::Dialog));
+    f.stack.endFrame();
+    f.drawFrame();
+    static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop())->navigator().open(makePage("next"));
+    f.stack.endFrame();
+    f.drawFrame();
+    static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop())->doClose();
+    f.stack.endFrame();
+    layoutLog.clear();
+    f.drawFrame();
+    CHECK(layoutLog == (std::vector<std::string>{"dialog"}));
+}
+
+// A dialog keeps its snapshot while a full-screen page that it opened shows another dialog
+TEST(dialog_over_the_full_screen_page_of_a_dialog_keeps_the_first_snapshot) {
+    LegacyFixture f;
+    f.drawFrame();
+    f.stack.open(makePage("dialog", PageKind::Dialog));
+    f.stack.endFrame();
+    f.drawFrame();
+    static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop())->navigator().open(makePage("next"));
+    f.stack.endFrame();
+    f.drawFrame();
+    f.stack.open(makePage("second", PageKind::Dialog));
+    f.stack.endFrame();
+    layoutLog.clear();
+    f.drawFrame();
+    CHECK(layoutLog == (std::vector<std::string>{"next", "second"}));
+    static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop())->doClose();
+    f.stack.endFrame();
+    f.drawFrame();
+    static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop())->doClose();
+    f.stack.endFrame();
+    layoutLog.clear();
+    f.drawFrame();
+    CHECK(layoutLog == (std::vector<std::string>{"dialog"}));
+}
+
+// A new dialog takes a new snapshot of the page under it
+TEST(new_dialog_takes_a_new_snapshot) {
+    LegacyFixture f;
+    f.drawFrame();
+    f.stack.open(makePage("dialog", PageKind::Dialog));
+    f.stack.endFrame();
+    f.drawFrame();
+    static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop())->doClose();
+    f.stack.endFrame();
+    f.drawFrame();
+    f.stack.open(makePage("second", PageKind::Dialog));
+    f.stack.endFrame();
+    layoutLog.clear();
+    f.drawFrame();
+    CHECK(layoutLog == (std::vector<std::string>{"main", "second"}));
+}
+
+// A callback that closes the dialog: the close applies at the end of the next frame
+TEST(dialog_that_closes_in_the_callback_of_a_legacy_module_closes_in_the_next_frame) {
+    LegacyFixture f;
+    f.drawFrame();
+    f.stack.open(makePage("dialog", PageKind::Dialog));
+    f.stack.endFrame();
+    f.drawFrame();
+    LegacyResultPage page;
+    page.run = [](std::string& text) {
+        text = "Gym";
+        return MODULE_EXIT_TO_MENU;
+    };
+    auto* dialog = static_cast<TestPageImpl<PlainPage>*>(f.stack.getTop());
+    dialog->navigator().openForResult(page, [dialog](const std::string&) { dialog->doClose(); });
+    f.stack.endFrame();
+    CHECK(runLegacyModuleOfStack(f.stack, f.compositor, f.host, nullptr));
+    CHECK(f.stack.isDialogOnTop());
+    pageLog.clear();
+    f.runFrame();
+    f.stack.endFrame();
+    CHECK(isLog({"dialog exit", "main resume"}));
+    CHECK(!f.stack.isDialogOnTop());
 }
 
 // The context of a page: its active time and its tasks
@@ -1011,8 +1181,8 @@ TEST(views_of_a_page_under_a_dialog_keep_their_tasks) {
     f.stack.open(makeCapturedPage("dialog", dialog, PageKind::Dialog));
     f.stack.endFrame();
     for (int frame = 0; frame < 3; frame++) f.runFrame();
-    // A new screen takes the snapshot of main again
-    f.stack.setScreen(f.compositor);
+    // A screen of a new size takes the snapshot of main again
+    f.setNewScreen(60, 30);
     f.runFrame();
     CHECK_EQ_INT(main->getRoot().frames, 1);
 
@@ -1052,7 +1222,9 @@ int main(void) {
     RUN(callback_that_calls_exit_ends_the_stack);
     RUN(open_then_exit_in_one_frame_opens_and_does_not_quit);
     RUN(exit_then_open_in_one_frame_quits);
-    RUN(dialog_cannot_open_a_page);
+    RUN(dialog_cannot_open_a_dialog);
+    RUN(dialog_opens_a_full_screen_page_and_is_the_top_again_after_it);
+    RUN(dialog_gets_the_result_of_its_full_screen_page_before_it_resumes);
     RUN(fullscreen_page_that_opens_or_closes_changes_the_screen);
     RUN(full_screen_over_a_page_hides_it);
     RUN(dialog_over_a_page_does_not_hide_it);
@@ -1063,6 +1235,7 @@ int main(void) {
     RUN(paused_page_is_not_laid_out);
     RUN(uncovered_page_resumes_before_its_first_layout);
     RUN(closed_dialog_refreshes_the_status_group);
+    RUN(dialog_uses_the_layers_above_the_surface);
     RUN(covered_page_shows_dimmed_under_a_dialog);
     RUN(legacy_module_takes_the_screen_again_at_the_same_address);
     RUN(legacy_module_leaves_no_pixels_on_the_layers);
@@ -1070,6 +1243,11 @@ int main(void) {
     RUN(legacy_module_gives_its_typed_result_before_the_page_under_resumes);
     RUN(legacy_page_with_no_result_gets_its_callback);
     RUN(legacy_module_that_quits_gives_no_result);
+    RUN(legacy_module_over_a_dialog_gives_its_result_and_keeps_the_snapshot);
+    RUN(full_screen_page_over_a_dialog_keeps_the_snapshot);
+    RUN(dialog_over_the_full_screen_page_of_a_dialog_keeps_the_first_snapshot);
+    RUN(new_dialog_takes_a_new_snapshot);
+    RUN(dialog_that_closes_in_the_callback_of_a_legacy_module_closes_in_the_next_frame);
     RUN(context_is_ready_at_enter_and_a_task_from_enter_runs_in_the_next_frame);
     RUN(active_time_advances_for_the_top_page_only);
     RUN(covered_page_runs_no_task_and_no_frame_callback);

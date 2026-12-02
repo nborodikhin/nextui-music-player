@@ -8,7 +8,7 @@
 #include "podcast.h"
 #include "toast.h"
 #include "ui/confirm_dialog_page.hpp"
-#include "ui/page/list_screen_controller.hpp"
+#include "ui/page/list_page_controller.hpp"
 #include "ui/page/screen_page.hpp"
 #include "ui/view/empty_state_view.hpp"
 #include "ui/view/icon_view.hpp"
@@ -136,7 +136,7 @@ private:
 };
 
 class PodcastSearchPageImpl final : public ScreenPageImpl<PodcastSearchPage, ListScreenView>,
-                                    private ListScreenListener {
+                                    private ListPageListener {
 public:
     PodcastSearchPageImpl(PodcastSearchPage::Mode mode, std::string query)
         : ScreenPageImpl(mode == PodcastSearchPage::Mode::TopShows ? "Top Shows" : "Search Results"),
@@ -147,7 +147,7 @@ public:
     }
 
     std::span<const ButtonRequest> getButtonRequests() const override {
-        return ListScreenController::getButtonRequests();
+        return ListPageController::getButtonRequests();
     }
 
     HelpId getHelpId() const override {
@@ -404,7 +404,7 @@ private:
     std::string query;
     SearchResultAdapter adapter;
     EmptyStateView emptyState;
-    ListScreenController list{getScreenView(), getScheduler(), *this};
+    ListPageController list{getScreenView(), getScheduler(), *this};
     bool wasLoading            = false;
     bool wasCompleted          = false;
     SubscribeState subscribeState = SubscribeState::Idle;
