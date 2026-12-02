@@ -35,6 +35,9 @@ public:
      */
     UiLayoutContext& beginLayout(UiContext& context);
 
+    /** Starts a layout for drawSnapshot() in SurfaceOnly mode. It does not change the mode of the next frames. */
+    UiLayoutContext& beginSnapshotLayout(UiContext& context);
+
     /** Draws the views that changed, and composes the damage of the frame. */
     void drawFrame();
 
@@ -54,9 +57,9 @@ public:
     /** Clears each layer that the compositor wrote since the last clear. */
     void clearUsedLayers();
 
-    /** Pass true in surfaceOnly to put each entry on the regular surface. */
-    void setSurfaceOnly(bool surfaceOnly);
-    bool isSurfaceOnly() const { return surfaceOnly; }
+    /** Sets the targets of the next layouts. A change clears the layers that the last frames used. */
+    void setLayerMode(UiLayerMode mode);
+    UiLayerMode getLayerMode() const { return layerMode; }
 
     /** Returns true when the last drawFrame() wrote the regular surface. */
     bool hasSurfaceChanged() const { return surfaceChanged; }
@@ -114,7 +117,7 @@ private:
     std::array<bool, kUiTargetLayerCount> usedTargets = {};
     bool composeAll         = true;
     bool clearLayersPending = false;
-    bool surfaceOnly        = false;
+    UiLayerMode layerMode   = UiLayerMode::AllLayers;
     bool surfaceChanged     = false;
     bool layersChanged      = false;
 };

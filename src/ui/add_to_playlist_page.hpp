@@ -6,7 +6,6 @@
 
 #include "ui/page/ui_page.hpp"
 
-/** Runs the Add to Playlist dialog for one indexed file, or for the audio files of a folder. */
 class AddToPlaylistPage final : public UiPage {
 public:
     using Result = std::monostate;

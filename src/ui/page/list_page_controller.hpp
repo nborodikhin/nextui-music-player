@@ -1,17 +1,18 @@
-#ifndef __UI_PAGE_LIST_SCREEN_CONTROLLER_HPP__
-#define __UI_PAGE_LIST_SCREEN_CONTROLLER_HPP__
+#ifndef __UI_PAGE_LIST_PAGE_CONTROLLER_HPP__
+#define __UI_PAGE_LIST_PAGE_CONTROLLER_HPP__
 
 #include <cstdint>
 #include <span>
 
 #include "input/input_events.hpp"
+#include "ui/view/list_dialog_view.hpp"
 #include "ui/view/list_screen_view.hpp"
 #include "ui/view/ui_task_scheduler.hpp"
 
 enum class HorizontalDirection : uint8_t { Left, Right };
 
-/** What the page of a list screen decides for its list. */
-class ListScreenListener {
+/** What a page decides for its list. */
+class ListPageListener {
 public:
     /**
      * Called for each Left and Right while the list has a selection. `isRepeat` is true when the
@@ -28,17 +29,20 @@ public:
     virtual void onSelectionChanged(int) {}
 
 protected:
-    ~ListScreenListener() = default;
+    ~ListPageListener() = default;
 };
 
 /**
- * The cursor buttons of a list screen, and the wait before its selected row scrolls.
- * The page gives the list its adapter, and calls each change of the items through
+ * The cursor buttons of the list of a page, and the wait before its selected row scrolls. The
+ * page gives the list its adapter, and calls each change of the items through
  * notifyDataChanged().
  */
-class ListScreenController {
+class ListPageController {
 public:
-    ListScreenController(ListScreenView& view, UiTaskScheduler& scheduler, ListScreenListener& listener);
+    /** Operates the list of a list screen. start() also starts the wait before the title scrolls. */
+    ListPageController(ListScreenView& view, UiTaskScheduler& scheduler, ListPageListener& listener);
+    /** Operates the list of a dialog. */
+    ListPageController(ListDialogView& view, UiTaskScheduler& scheduler, ListPageListener& listener);
 
     /** Returns the repeats of the cursor buttons. A page with more requests adds these to its own. */
     static std::span<const input::ButtonRequest> getButtonRequests();
@@ -78,9 +82,11 @@ private:
     /** Restarts the row and tells the listener when the selection is not the one it knows. */
     void showSelection();
 
-    ListScreenView& view;
+    ListView& list;
+    /** The screen whose title start() starts, or null for a dialog */
+    ScreenView* screen;
     UiTaskScheduler& scheduler;
-    ListScreenListener& listener;
+    ListPageListener& listener;
     /** The selection that the listener knows */
     int shownIndex = -1;
     long shownId   = 0;

@@ -1,6 +1,7 @@
 #include "ui/page/menu_page.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 #include "ui/view/list_row_view.hpp"
@@ -17,6 +18,11 @@ public:
     /** Shows `row`. Returns: true when a text changed */
     bool show(const MenuRow& row) {
         bool changed = setText(row.label);
+        if (row.icon && row.icon != icon) {
+            setLeftIcon(*row.icon);
+            icon    = row.icon;
+            changed = true;
+        }
         changed      = setRightText(secondaryView, row.secondaryText, Fonts_getTiny()) || changed;
         secondary    = row.secondaryText;
         changed      = (value != row.value) || changed;
@@ -56,6 +62,7 @@ private:
 
     std::string value;
     std::string secondary;
+    std::optional<IconId> icon;
     std::shared_ptr<TextView> valueView;
     std::shared_ptr<TextView> secondaryView;
 };

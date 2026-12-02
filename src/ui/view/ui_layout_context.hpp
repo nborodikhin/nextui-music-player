@@ -23,7 +23,7 @@ public:
      * Returns a root context at the origin of the screen, with the screen as the clip. Each view of
      * the layout gets `context` as its context.
      */
-    static UiLayoutContext makeRoot(UiSize screenSize, bool surfaceOnly, UiContext& context);
+    static UiLayoutContext makeRoot(UiSize screenSize, UiLayerMode mode, UiContext& context);
 
     /**
      * Lays out childView in rect, in the coordinates of this view. The child is clipped to
@@ -82,7 +82,7 @@ private:
     SDL_Rect clipRect         = {0, 0, 0, 0};
     UiTargetLayer targetLayer = UiTargetLayer::MainSurface;
     bool layoutVisible        = true;
-    bool surfaceOnly          = false;
+    UiLayerMode layerMode     = UiLayerMode::AllLayers;
     std::list<UiLayoutContext> children;
 };
 

@@ -9,7 +9,6 @@ extern "C" {
 #include <stddef.h>
 #include "playlist.h"  // For PlaylistTrack
 
-#define MAX_PLAYLISTS  50
 #define MAX_PLAYLIST_NAME 128
 
 typedef struct {
@@ -22,8 +21,10 @@ typedef struct {
 // Create playlists directory if it doesn't exist
 void M3U_init(void);
 
-// Read indexed playlists into an array. Returns count.
-int M3U_listPlaylists(PlaylistInfo* out, int max);
+// Read each indexed playlist into a new array, sorted by name with no difference of case.
+// The caller frees *playlists, also when the count is 0.
+// Returns: the count of playlists
+int M3U_listPlaylists(PlaylistInfo** playlists);
 
 // Create an empty .m3u file with the given name. Returns the id of the playlist, or 0 on error.
 int M3U_create(const char* name);
@@ -50,6 +51,18 @@ bool M3U_removeTrack(int playlist_id, int file_id);
 int M3U_loadTracks(int playlist_id, PlaylistTrack* tracks, int max);
 
 #ifdef __cplusplus
+}
+
+#include <cstdlib>
+#include <vector>
+
+/** Returns each indexed playlist, sorted by name with no difference of case. */
+inline std::vector<PlaylistInfo> M3U_getPlaylists() {
+    PlaylistInfo* playlists = nullptr;
+    const int count         = M3U_listPlaylists(&playlists);
+    std::vector<PlaylistInfo> result(playlists, playlists + count);
+    std::free(playlists);
+    return result;
 }
 #endif
 

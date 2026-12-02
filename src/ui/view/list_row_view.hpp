@@ -7,6 +7,7 @@
 
 #include <SDL2/SDL_ttf.h>
 
+#include "ui_fonts.h"
 #include "ui_icons.h"
 #include "ui/view/icon_view.hpp"
 #include "ui/view/text_view.hpp"
@@ -24,8 +25,8 @@
  */
 class ListRowView : public ListItemView {
 public:
-    /** The text takes the large font. */
-    ListRowView();
+    /** The text takes `font`. A row of a list screen takes the default. */
+    explicit ListRowView(TTF_Font* font = Fonts_getLarge());
 
     /** Returns: true when the text changed */
     bool setText(const std::string& text);

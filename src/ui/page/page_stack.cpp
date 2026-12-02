@@ -38,7 +38,6 @@ PageStack::PageStack(PlaybackControl& playback)
 
 PageStack::~PageStack() {
     closeAll();
-    snapshot.clear();
 }
 
 void PageStack::setDialogOpeners(std::function<void(HelpId)> help, std::function<void()> quit) {
@@ -54,7 +53,6 @@ void PageStack::start(std::unique_ptr<UiPageImplBase> page, const UiScreenInfo& 
 void PageStack::setScreen(const UiScreenInfo& newScreen) {
     screen = &newScreen;
     for (PageEntry& entry : entries) entry.context->setScreen(newScreen);
-    snapshotStale = true;
 }
 
 void PageStack::startFrame(uint32_t newFrameTime) {
@@ -98,17 +96,16 @@ void PageStack::layout(UiCompositor& compositor) {
     if (entries.empty()) return;
     const bool dialogOnTop = isDialogOnTop();
     // A change composes the whole screen
-    if (compositor.isSurfaceOnly() != dialogOnTop) compositor.setSurfaceOnly(dialogOnTop);
-    if (!dialogOnTop) {
-        snapshot.clear();
-    } else if (snapshotStale) {
-        takeSnapshot(compositor);
-    }
+    // The page under a dialog is a snapshot on the surface, and the dialog draws above it
+    const UiLayerMode mode = dialogOnTop ? UiLayerMode::AboveSurface : UiLayerMode::AllLayers;
+    if (compositor.getLayerMode() != mode) compositor.setLayerMode(mode);
+    // A display made again with the same size keeps the snapshot
+    if (dialogOnTop && entries.back().snapshotSize != compositor.getScreenSize()) takeSnapshot(compositor);
 
     PageEntry& top        = entries.back();
     UiLayoutContext& root = compositor.beginLayout(*top.context);
     top.context->startLayout();
-    if (dialogOnTop) root.layoutChild(snapshot, root.getMaxRect());
+    if (dialogOnTop) root.layoutChild(*top.snapshot, root.getMaxRect());
     top.page->layout(root);
     top.context->finishLayout();
 
@@ -121,15 +118,17 @@ void PageStack::layout(UiCompositor& compositor) {
 }
 
 void PageStack::takeSnapshot(UiCompositor& compositor) {
-    snapshotStale = false;
-    // A dialog cannot open a page, thus only the bottom page can have no page under it
+    PageEntry& dialog   = entries.back();
+    dialog.snapshotSize = compositor.getScreenSize();
+    // A dialog cannot open a dialog, thus the page under a dialog is a full-screen page, and only
+    // the bottom page can have no page under it
     if (entries.size() < 2) {
-        snapshot.clear();
+        dialog.snapshot->clear();
         return;
     }
     PageEntry& under = entries[entries.size() - 2];
-    under.page->layout(compositor.beginLayout(*under.context));
-    snapshot.setImage(compositor.drawSnapshot(), dimColor);
+    under.page->layout(compositor.beginSnapshotLayout(*under.context));
+    dialog.snapshot->setImage(compositor.drawSnapshot(), dimColor);
 }
 
 void PageStack::endFrame() {
@@ -180,8 +179,8 @@ void PageStack::runLegacyModule(std::function<ModuleExitReason(DisplayContext*)>
 }
 
 void PageStack::queueOpen(std::unique_ptr<UiPageImplBase> page) {
-    if (isDialogOnTop()) {
-        logRefusal("a dialog cannot open a page");
+    if (isDialogOnTop() && page->getKind() == PageKind::Dialog) {
+        logRefusal("a dialog cannot open a dialog");
         return;
     }
     if (!acceptCommand()) return;
@@ -251,9 +250,11 @@ void PageStack::push(std::unique_ptr<UiPageImplBase> page) {
     added.context   = context.get();
     added.scheduler.setContext(*context);
     entries.push_back(PageEntry{
-        .context = std::move(context),
-        .clock   = {},
-        .page    = std::move(page),
+        .context      = std::move(context),
+        .clock        = {},
+        .snapshot     = added.getKind() == PageKind::Dialog ? std::make_unique<SnapshotView>() : nullptr,
+        .snapshotSize = {},
+        .page         = std::move(page),
     });
     added.onEnter();
     connectTop();
@@ -272,7 +273,6 @@ void PageStack::pop(std::function<void()> deliver) {
 }
 
 void PageStack::connectTop() {
-    snapshotStale       = true;
     UiPageImplBase& top = *entries.back().page;
     manager.setChain({&top, &commonButtonHandler});
     std::vector<ButtonRequest> requests;
