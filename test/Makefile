@@ -130,6 +130,7 @@ TESTS   += $(BIN)/test_list_screen_controller
 TESTS   += $(BIN)/test_menu_page
 # The Wi-Fi dialog links the same objects, with test doubles of wifi.c and toast.c in place of theirs.
 TESTS   += $(BIN)/test_wifi_dialog
+TESTS   += $(BIN)/test_podcast_episodes_page
 
 TESTS   += $(BIN)/test_version
 
@@ -508,6 +509,14 @@ $(BIN)/test_wifi_dialog: test_wifi_dialog.cpp $(SRC)/ui/wifi_dialog_page.hpp $(S
 	  $$(ls $(DESKTOP_OBJ)/*.o $(DESKTOP_OBJ)/input/*.o $(DESKTOP_OBJ)/ui/*.o $(DESKTOP_OBJ)/ui/page/*.o $(DESKTOP_OBJ)/ui/view/*.o $(DESKTOP_OBJ)/audio/*.o \
 	        $(DESKTOP_OBJ)/include/*/*.o $(DESKTOP_OBJ)/ext/*/*/*.o \
 	      | grep -v -e musicplayer.o -e ui_layers.o -e /wifi.o -e /toast.o) $(DESKTOP_BUILD)/version_string.o $(DESKTOP_LIBS)
+
+$(BIN)/test_podcast_episodes_page: test_podcast_episodes_page.cpp $(SRC)/ui/podcast_episodes_page.hpp $(SRC)/podcast.h $(SRC)/ui_icons.h $(SRC)/toast.h test.h $(DESKTOP_STAMP) | $(BIN)
+	$(CXX) $(CXXFLAGS) $(INC) $(DESKTOP_INC) -c -o $@.o test_podcast_episodes_page.cpp
+	$(CXX) -o $@ $@.o \
+	  $$(ls $(DESKTOP_OBJ)/*.o $(DESKTOP_OBJ)/input/*.o $(DESKTOP_OBJ)/ui/*.o $(DESKTOP_OBJ)/ui/page/*.o $(DESKTOP_OBJ)/ui/view/*.o $(DESKTOP_OBJ)/audio/*.o \
+	        $(DESKTOP_OBJ)/include/*/*.o $(DESKTOP_OBJ)/ext/*/*/*.o \
+	      | grep -v -e musicplayer.o -e ui_layers.o -e /wifi.o -e /toast.o -e /background.o -e /podcast.o -e /ui_podcast.o -e /module_podcast.o -e /ui_podcast_playing.o -e /podcast_page.o -e /podcast_downloads_page.o -e /podcast_search_page.o -e /podcast_manage_page.o -e /now_playing_page.o -e /main_menu_page.o -e /button_hints_view.o -e /status_group_view.o) \
+	  $(DESKTOP_BUILD)/version_string.o $(DESKTOP_LIBS)
 
 $(BIN)/test_list_screen_controller: test_list_screen_controller.cpp $(SRC)/ui/page/list_screen_controller.hpp \
                                     $(SRC)/ui/view/list_view.hpp $(SRC)/ui/view/list_item_view.hpp test.h $(DESKTOP_STAMP) | $(BIN)
