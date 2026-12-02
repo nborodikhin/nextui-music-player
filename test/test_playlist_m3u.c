@@ -97,12 +97,14 @@ static bool append_entry(const char* playlist, const char* track_path, const cha
 }
 
 static int listed_count(const char* name) {
-    PlaylistInfo playlists[8];
-    int count = M3U_listPlaylists(playlists, 8);
+    PlaylistInfo* playlists = NULL;
+    int count = M3U_listPlaylists(&playlists);
+    int found = -1;
     for (int i = 0; i < count; i++) {
-        if (strcmp(playlists[i].name, name) == 0) return playlists[i].track_count;
+        if (strcmp(playlists[i].name, name) == 0) found = playlists[i].track_count;
     }
-    return -1;
+    free(playlists);
+    return found;
 }
 
 TEST(create_and_delete_updates_the_index) {
@@ -118,6 +120,35 @@ TEST(create_and_delete_updates_the_index) {
     CHECK(listed_count("mix") == -1);
     CHECK(access(path, F_OK) != 0);
     CHECK(!M3U_delete(playlist_id));
+    stop_test();
+}
+
+TEST(list_gives_each_playlist_past_the_old_limit) {
+    CHECK(start_test());
+    M3U_init();
+    for (int i = 0; i < 60; i++) {
+        char name[16];
+        snprintf(name, sizeof(name), "list %02d", i);
+        CHECK(M3U_create(name) > 0);
+    }
+    PlaylistInfo* playlists = NULL;
+    CHECK(M3U_listPlaylists(&playlists) == 60);
+    free(playlists);
+    stop_test();
+}
+
+TEST(list_sorts_the_names_with_no_difference_of_case) {
+    CHECK(start_test());
+    M3U_init();
+    CHECK(M3U_create("road") > 0);
+    CHECK(M3U_create("Mix") > 0);
+    CHECK(M3U_create("alpha") > 0);
+    PlaylistInfo* playlists = NULL;
+    CHECK(M3U_listPlaylists(&playlists) == 3);
+    CHECK(strcmp(playlists[0].name, "alpha") == 0);
+    CHECK(strcmp(playlists[1].name, "Mix") == 0);
+    CHECK(strcmp(playlists[2].name, "road") == 0);
+    free(playlists);
     stop_test();
 }
 
@@ -263,6 +294,8 @@ int main(void) {
     RUN(add_and_remove_update_the_index_count);
     RUN(remove_finds_the_file_after_an_entry_that_does_not_resolve);
     RUN(add_removes_entries_that_do_not_resolve);
+    RUN(list_gives_each_playlist_past_the_old_limit);
+    RUN(list_sorts_the_names_with_no_difference_of_case);
     RUN(edit_keeps_audio_entries_that_have_no_row);
     return test_summary();
 }

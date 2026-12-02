@@ -12,7 +12,7 @@ extern "C" {
 #include "api.h"
 }
 
-ListRowView::ListRowView() : shortText(Fonts_getLarge(), true), longText(Fonts_getLarge(), false) {
+ListRowView::ListRowView(TTF_Font* font) : shortText(font, true), longText(font, false) {
     icon.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
     shortText.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
     longText.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));

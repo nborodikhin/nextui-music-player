@@ -378,10 +378,57 @@ TEST(test_surface_only_mode_puts_each_entry_on_the_surface) {
     f.compositor.drawFrame();
     CHECK_EQ_SZ(f.layerAt(1, 1), kRed);
 
-    f.compositor.setSurfaceOnly(true);
+    f.compositor.setLayerMode(UiLayerMode::SurfaceOnly);
     f.beginLayout().layoutChild(view, SDL_Rect{0, 0, 4, 4});
     f.compositor.drawFrame();
     CHECK_EQ_SZ(f.surfaceAt(1, 1), kRed);
+    CHECK_EQ_SZ(f.layerAt(1, 1), 0);
+}
+
+TEST(test_above_surface_mode_keeps_the_layers_above_the_surface) {
+    Fixture f;
+    TestView above(kRed);
+    above.target = UiTargetLayer::AnimationLayer;
+    TestView below(kRed);
+    below.target = UiTargetLayer::SelectionLayer;
+    f.compositor.setLayerMode(UiLayerMode::AboveSurface);
+    UiLayoutContext& root = f.beginLayout();
+    root.layoutChild(above, SDL_Rect{0, 0, 4, 4});
+    root.layoutChild(below, SDL_Rect{10, 0, 4, 4});
+    f.compositor.drawFrame();
+    CHECK_EQ_SZ(f.layerAt(1, 1), kRed);
+    CHECK_EQ_SZ(f.surfaceAt(1, 1), 0);
+    CHECK_EQ_SZ(f.surfaceAt(11, 1), kRed);
+    CHECK_EQ_SZ(f.layerAt(UI_LAYER_SELECTION, 11, 1), 0);
+}
+
+TEST(test_snapshot_layout_is_surface_only_and_keeps_the_mode) {
+    Fixture f;
+    TestView view(kRed);
+    view.target = UiTargetLayer::AnimationLayer;
+    f.compositor.setLayerMode(UiLayerMode::AboveSurface);
+    f.compositor.beginSnapshotLayout(*f.context).layoutChild(view, SDL_Rect{0, 0, 4, 4});
+    SDL_Surface* snapshot = f.compositor.drawSnapshot();
+    CHECK(snapshot != nullptr);
+    if (snapshot) {
+        CHECK_EQ_SZ(static_cast<const uint32_t*>(snapshot->pixels)[snapshot->w + 1], kRed);
+        SDL_FreeSurface(snapshot);
+    }
+    CHECK(f.compositor.getLayerMode() == UiLayerMode::AboveSurface);
+    CHECK_EQ_SZ(f.layerAt(1, 1), 0);
+}
+
+TEST(test_change_of_the_layer_mode_clears_the_used_layers) {
+    Fixture f;
+    TestView view(kRed);
+    view.target = UiTargetLayer::AnimationLayer;
+    f.beginLayout().layoutChild(view, SDL_Rect{0, 0, 4, 4});
+    f.compositor.drawFrame();
+    CHECK_EQ_SZ(f.layerAt(1, 1), kRed);
+    f.compositor.setLayerMode(UiLayerMode::AboveSurface);
+    TestView other(kRed);
+    f.beginLayout().layoutChild(other, SDL_Rect{10, 0, 4, 4});
+    f.compositor.drawFrame();
     CHECK_EQ_SZ(f.layerAt(1, 1), 0);
 }
 
@@ -467,6 +514,9 @@ int main() {
     RUN(test_measuring_context_adds_no_entry);
     RUN(test_invalidate_all_composes_everything_with_no_draw);
     RUN(test_surface_only_mode_puts_each_entry_on_the_surface);
+    RUN(test_above_surface_mode_keeps_the_layers_above_the_surface);
+    RUN(test_snapshot_layout_is_surface_only_and_keeps_the_mode);
+    RUN(test_change_of_the_layer_mode_clears_the_used_layers);
     RUN(test_partial_alpha_is_premultiplied_on_layer_and_on_surface);
     RUN(test_partial_alpha_is_straight_on_status_and_toast_layers);
     RUN(test_partial_alpha_is_premultiplied_on_background_and_selection_layers);

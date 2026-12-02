@@ -30,7 +30,7 @@ public:
 
 private:
     // The page reaches the list through the controller, which keeps the selection that it shows
-    friend class ListScreenController;
+    friend class ListPageController;
 
     // The list is the content, thus a page does not set another one
     using ScreenView::setContent;

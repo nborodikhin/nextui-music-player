@@ -5,16 +5,19 @@
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
+#include <unistd.h>
 
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "test.h"
 #include "ui/page/menu_page.hpp"
 #include "ui/page/page_context.hpp"
+#include "ui_icons.h"
 #include "ui/view/ui_compositor.hpp"
 #include "ui_fonts.h"
 #include "ui_layers.h"
@@ -216,6 +219,57 @@ TEST(test_value_shows_its_arrows_only_while_the_row_is_selected) {
     CHECK_EQ_INT(again.getRightTextLeft(), plainLeft);
 }
 
+/** A menu whose rows have an icon or none */
+class IconMenuAdapter final : public MenuAdapter {
+public:
+    std::optional<IconId> icon;
+
+protected:
+    std::vector<long> loadRowIds() const override { return {1}; }
+    MenuRow loadRow(long id) const override {
+        MenuRow row;
+        row.id    = id;
+        row.label = "a";
+        row.icon  = icon;
+        return row;
+    }
+};
+
+TEST(test_new_icon_of_a_row_tells_the_change_of_the_row) {
+    IconMenuAdapter adapter;
+    TestMenuListener listener;
+    adapter.reload();
+    adapter.setListener(&listener);
+    adapter.getView(0);
+    adapter.icon = ICON_FOLDER;
+    adapter.reload();
+    CHECK(listener.changedRows == (std::vector<int>{0}));
+    adapter.reload();
+    CHECK_EQ_SZ(listener.changedRows.size(), 1u);
+}
+
+TEST(test_row_with_an_icon_shows_it_before_the_label) {
+    if (!Icons_isLoaded()) {
+        printf("    SKIP no icons at %s\n", RES_PATH);
+        return;
+    }
+    IconMenuAdapter plainAdapter;
+    plainAdapter.reload();
+    IconMenuAdapter iconAdapter;
+    iconAdapter.icon = ICON_FOLDER;
+    iconAdapter.reload();
+    DrawFixture plain;
+    plain.frame(*plainAdapter.getView(0));
+    DrawFixture withIcon;
+    withIcon.frame(*iconAdapter.getView(0));
+    // The label moves right of the icon
+    bool differs = false;
+    for (int y = 0; y < plain.screen->h && !differs; y++) {
+        for (int x = 0; x < kScreenW / 4 && !differs; x++) differs = plain.pixelAt(x, y) != withIcon.pixelAt(x, y);
+    }
+    CHECK(differs);
+}
+
 int main() {
     SDL_Init(0);
     if (TTF_Init() != 0) {
@@ -232,6 +286,11 @@ int main() {
     // The text of a row takes a color of the theme
     SDL_Surface* themeScreen = SDL_CreateRGBSurfaceWithFormat(0, 1, 1, 32, SDL_PIXELFORMAT_ARGB8888);
     Theme_init(themeScreen);
+    // The icons load from res/ of the checkout, as the app loads them from its pak
+    if (chdir("..") == 0) {
+        Icons_init();
+        if (chdir("test") != 0) return 1;
+    }
     RUN(test_reload_with_new_ids_reads_the_items_again);
     RUN(test_reload_of_one_row_changes_that_row_only);
     RUN(test_reload_with_the_same_texts_tells_nothing);
@@ -239,6 +298,9 @@ int main() {
     RUN(test_row_keeps_its_view_while_its_id_stays);
     RUN(test_secondary_text_shows_at_the_right_of_the_row);
     RUN(test_value_shows_its_arrows_only_while_the_row_is_selected);
+    RUN(test_new_icon_of_a_row_tells_the_change_of_the_row);
+    RUN(test_row_with_an_icon_shows_it_before_the_label);
+    Icons_quit();
     SDL_FreeSurface(themeScreen);
     Fonts_unload();
     TTF_Quit();

@@ -72,10 +72,13 @@ protected:
 /** The navigation commands that a page can give. Each one takes effect at the end of the frame. */
 class PageNavigator {
 public:
-    /** Opens page over the top page. */
+    /** Opens `page` over the top page. A dialog can open a full-screen page, but not a dialog. */
     void open(const UiPage& page);
 
-    /** Opens page over the top page. Calls onResult with the result of page when it closes. */
+    /**
+     * Opens `page` over the top page, as open() does. Calls `onResult` with the result of `page`
+     * when it closes.
+     */
     template <class Page>
     void openForResult(const Page& page,
                        std::function<void(const typename Page::Result&)> onResult);

@@ -65,26 +65,24 @@ static bool fill_info(const DbPlaylist* playlist, PlaylistInfo* info) {
     return true;
 }
 
-int M3U_listPlaylists(PlaylistInfo* out, int max) {
-    if (!out || max <= 0) return 0;
+static int compare_names(const void* a, const void* b) {
+    return strcasecmp(((const PlaylistInfo*)a)->name, ((const PlaylistInfo*)b)->name);
+}
+
+int M3U_listPlaylists(PlaylistInfo** playlists) {
+    if (!playlists) return 0;
+    *playlists = NULL;
     DbPlaylistsResult* result = Db_readPlaylists();
     if (!result) return 0;
 
+    PlaylistInfo* out = (PlaylistInfo*)calloc(result->count > 0 ? (size_t)result->count : 1, sizeof(*out));
     int count = 0;
-    for (int i = 0; i < result->count && count < max; i++) {
+    for (int i = 0; out && i < result->count; i++) {
         if (fill_info(&result->items[i], &out[count])) count++;
     }
-
-    for (int i = 0; i < count - 1; i++) {
-        for (int j = i + 1; j < count; j++) {
-            if (strcasecmp(out[i].name, out[j].name) > 0) {
-                PlaylistInfo tmp = out[i];
-                out[i] = out[j];
-                out[j] = tmp;
-            }
-        }
-    }
     Db_freeResult(result);
+    if (count > 1) qsort(out, (size_t)count, sizeof(*out), compare_names);
+    *playlists = out;
     return count;
 }
 

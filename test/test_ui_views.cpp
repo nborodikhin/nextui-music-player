@@ -480,7 +480,7 @@ TEST(test_surface_only_mode_shows_the_text_at_its_offset) {
     f.frame(view, kRow);
     f.tick(1000);
     f.frame(view, kRow);
-    f.compositor.setSurfaceOnly(true);
+    f.compositor.setLayerMode(UiLayerMode::SurfaceOnly);
     f.frame(view, kRow);
     CHECK(f.surfaceHasPixels(kRow));
     CHECK(!f.layerHasPixels(kRow));

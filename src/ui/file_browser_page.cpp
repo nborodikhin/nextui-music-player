@@ -14,7 +14,7 @@
 #include "ui/add_to_playlist_page.hpp"
 #include "ui/confirm_dialog_page.hpp"
 #include "ui/music_playing_page.hpp"
-#include "ui/page/list_screen_controller.hpp"
+#include "ui/page/list_page_controller.hpp"
 #include "ui/page/screen_page.hpp"
 #include "ui/view/empty_state_view.hpp"
 #include "ui/view/list_screen_view.hpp"
@@ -40,7 +40,7 @@ struct HistoryEntry {
     int selected;
 };
 
-class FileBrowserPageImpl final : public ScreenPageImpl<FileBrowserPage, ListScreenView>, private ListScreenListener {
+class FileBrowserPageImpl final : public ScreenPageImpl<FileBrowserPage, ListScreenView>, private ListPageListener {
 public:
     // The title shows the path of the folder at each load
     FileBrowserPageImpl() : ScreenPageImpl("") {
@@ -54,7 +54,7 @@ public:
     ~FileBrowserPageImpl() override { Browser_freeEntries(&browser); }
 
     std::span<const ButtonRequest> getButtonRequests() const override {
-        return ListScreenController::getButtonRequests();
+        return ListPageController::getButtonRequests();
     }
 
     HelpId getHelpId() const override { return HELP_BROWSER; }
@@ -223,7 +223,7 @@ private:
     FolderAdapter rows{browser};
     std::vector<HistoryEntry> history;
     EmptyStateView emptyState;
-    ListScreenController list{getScreenView(), getScheduler(), *this};
+    ListPageController list{getScreenView(), getScheduler(), *this};
 };
 
 }  // namespace
