@@ -41,6 +41,9 @@ constexpr int kTypeSummary   = 0;
 constexpr int kTypeEpisode   = 1;
 constexpr int kTypeEmptyNote = 2;
 
+// Upper bound, in polls of 250 ms, of the refresh after a cancel while the partial file stays
+constexpr int kCancelRefreshTicks = 240;
+
 constexpr int kSummaryPadY      = 2;
 constexpr int kSummaryArtGapX   = 8;
 constexpr int kSummaryTitleGap  = 1;
@@ -217,110 +220,133 @@ private:
     TextView text;
 };
 
-/** Right-side icon badges for an episode row (played and not-downloaded). */
+/** Right-side icon badges for an episode row (played and download state). */
 class EpisodeBadgesView final : public UiView {
 public:
-    void setBadges(bool showPlayed, bool showDownload) {
-        played   = showPlayed;
-        download = showDownload;
+    void setBadges(bool showPlayed, IconId status) {
+        played = showPlayed;
+        statusIcon.setIcon(status);
         const SDL_Color color = Theme_getColor(THEME_ROLE_PRIMARY, false);
         playedIcon.setColor(color);
-        downloadIcon.setColor(color);
+        statusIcon.setColor(color);
     }
 
     void layout(UiLayoutContext& context) override {
         const int iconSize = SCALE1(14);
         const int gap      = SCALE1(2);
-        const int count    = (played ? 1 : 0) + (download ? 1 : 0);
-        const int totalW   = count > 0 ? count * iconSize + (count - 1) * gap : 0;
+        const int count    = played ? 2 : 1;
+        const int totalW   = count * iconSize + (count - 1) * gap;
         context.setSize(UiSize{totalW, iconSize});
         int x = 0;
         if (played) {
             context.layoutChild(playedIcon, SDL_Rect{x, 0, iconSize, iconSize});
             x += iconSize + gap;
         }
-        if (download) {
-            context.layoutChild(downloadIcon, SDL_Rect{x, 0, iconSize, iconSize});
-        }
+        context.layoutChild(statusIcon, SDL_Rect{x, 0, iconSize, iconSize});
     }
 
 private:
     IconView playedIcon{ICON_COMPLETE};
-    IconView downloadIcon{ICON_DOWNLOAD};
-    bool played   = false;
-    bool download = false;
+    IconView statusIcon{ICON_DOWNLOAD};
+    bool played = false;
 };
 
-/** Subtitle view showing an optional "New" tag followed by text or a download progress bar. */
+/** Subtitle view showing an optional "New" tag, progress bar or metadata, and optional "Played" suffix. */
 class EpisodeSubtitleView final : public UiView {
 public:
-    EpisodeSubtitleView() : newTag(Fonts_getTiny(), false), statusText(Fonts_getSmall(), true) {
+    EpisodeSubtitleView()
+        : newTag(Fonts_getTiny(), false), statusText(Fonts_getSmall(), true), playedText(Fonts_getSmall(), false) {
         newTag.setText("New");
     }
 
-    void configure(bool isNew, bool downloading, int progress, const std::string& text, bool selected) {
+    void configure(bool isNew, bool downloading, int progress, const std::string& text, bool isPlayed, bool selected) {
         showNew         = isNew;
         showProgressBar = downloading;
+        showPlayed      = isPlayed;
+        hasStatusText   = !text.empty();
         newTag.setColor(Theme_getColor(THEME_ROLE_PRIMARY, selected));
         track.setPercent(progress);
         track.setSelected(selected);
+        const SDL_Color secondary = Theme_getColor(THEME_ROLE_SECONDARY, selected);
         statusText.setText(text);
-        statusText.setColor(Theme_getColor(THEME_ROLE_SECONDARY, selected));
+        statusText.setColor(secondary);
+        playedText.setText(showPlayed ? ((!showProgressBar && hasStatusText) ? " | Played" : "Played") : "");
+        playedText.setColor(secondary);
     }
 
     void layout(UiLayoutContext& context) override {
-        const UiSize max = context.getMaxSize();
-        const int smallH = TTF_FontHeight(Fonts_getSmall());
-        int x            = 0;
+        const UiSize max       = context.getMaxSize();
+        const int smallH       = TTF_FontHeight(Fonts_getSmall());
+        UiLayoutContext measure = context.createMeasuringContext();
+        int x                  = 0;
         if (showNew) {
-            const UiSize newSize =
-                context.createMeasuringContext().layoutChild(newTag, SDL_Rect{0, 0, max.w, smallH}).getSize();
+            const UiSize newSize = measure.layoutChild(newTag, SDL_Rect{0, 0, max.w, smallH}).getSize();
             context.layoutChild(newTag, SDL_Rect{x, (smallH - newSize.h) / 2, newSize.w, newSize.h});
             x += newSize.w + SCALE1(4);
         }
+        const int playedW =
+            showPlayed ? measure.layoutChild(playedText, SDL_Rect{0, 0, std::max(0, max.w - x), smallH}).getSize().w
+                       : 0;
         if (showProgressBar) {
-            const int barW = std::min(SCALE1(50), std::max(0, max.w - x));
-            const int barH = SCALE1(4);
+            const int playedGap = SCALE1(6);
+            const int barAvail  = std::max(0, max.w - x - (showPlayed ? playedGap + playedW : 0));
+            const int barW      = std::min(SCALE1(50), barAvail);
+            const int barH      = SCALE1(4);
             context.layoutChild(track, SDL_Rect{x, (smallH - barH) / 2, barW, barH});
-            context.setSize(UiSize{x + barW, smallH});
+            x += barW;
+            if (showPlayed && max.w - x > playedGap) {
+                x += playedGap;
+                const int pw = std::min(playedW, max.w - x);
+                context.layoutChild(playedText, SDL_Rect{x, 0, pw, smallH});
+                x += pw;
+            }
+            context.setSize(UiSize{x, smallH});
             return;
         }
-        const int textAvail = std::max(0, max.w - x);
-        const UiSize tSize  = context.createMeasuringContext()
-                                 .layoutChild(statusText, SDL_Rect{0, 0, textAvail, smallH})
-                                 .getSize();
-        context.layoutChild(statusText, SDL_Rect{x, 0, textAvail, smallH});
-        context.setSize(UiSize{x + tSize.w, smallH});
+        if (hasStatusText) {
+            const int statusAvail = std::max(0, max.w - x - playedW);
+            const UiSize tSize =
+                measure.layoutChild(statusText, SDL_Rect{0, 0, statusAvail, smallH}).getSize();
+            context.layoutChild(statusText, SDL_Rect{x, 0, statusAvail, smallH});
+            x += tSize.w;
+        }
+        if (showPlayed) {
+            const int pw = std::min(playedW, std::max(0, max.w - x));
+            context.layoutChild(playedText, SDL_Rect{x, 0, pw, smallH});
+            x += pw;
+        }
+        context.setSize(UiSize{x, smallH});
     }
 
 private:
     TextView newTag;
     ProgressTrackView track;
     TextView statusText;
+    TextView playedText;
     bool showNew         = false;
     bool showProgressBar = false;
+    bool showPlayed      = false;
+    bool hasStatusText   = false;
 };
 
-void syncEpisodeRow(RichListRowView& row, const PodcastFeed* feed, int feedIndex, int epIndex, bool selected) {
+bool syncEpisodeRow(RichListRowView& row, const PodcastFeed* feed, int feedIndex, int epIndex, bool selected) {
     PodcastEpisode* ep = Podcast_getEpisode(feedIndex, epIndex);
-    if (!feed || !ep) return;
+    if (!feed || !ep) return false;
     row.setTitle(ep->title);
 
-    int dlProgress    = 0;
-    const int dlState = Podcast_getEpisodeDownloadStatus(feed->feed_url, ep->guid, &dlProgress);
-    const bool downloaded = Podcast_episodeFileExists(const_cast<PodcastFeed*>(feed), epIndex);
-    const bool played     = (ep->progress_sec == -1);
+    int dlProgress         = 0;
+    const int dlState      = Podcast_getEpisodeDownloadStatus(feed->feed_url, ep->guid, &dlProgress);
+    const bool inProgress  = (dlState == PODCAST_DOWNLOAD_PENDING || dlState == PODCAST_DOWNLOAD_DOWNLOADING);
+    const bool downloaded  = !inProgress && Podcast_episodeFileExists(const_cast<PodcastFeed*>(feed), epIndex);
+    const bool played      = (ep->progress_sec == -1);
+    const IconId statusBadge = inProgress ? ICON_WAITING : (downloaded ? ICON_PLAY : ICON_DOWNLOAD);
 
-    if (played || !downloaded) {
-        auto badges = std::static_pointer_cast<EpisodeBadgesView>(row.getRightView());
-        if (!badges) {
-            badges = std::make_shared<EpisodeBadgesView>();
-            row.setRightView(badges);
-        }
-        badges->setBadges(played, !downloaded);
-    } else {
-        row.setRightView(nullptr);
+    auto badges = std::static_pointer_cast<EpisodeBadgesView>(row.getRightView());
+    if (!badges) {
+        badges = std::make_shared<EpisodeBadgesView>();
+        row.setRightView(badges);
     }
+    badges->setBadges(played, statusBadge);
 
     std::string text;
     if (dlState == PODCAST_DOWNLOAD_PENDING) {
@@ -345,18 +371,19 @@ void syncEpisodeRow(RichListRowView& row, const PodcastFeed* feed, int feedIndex
         }
     }
 
-    if (ep->is_new || dlState == PODCAST_DOWNLOAD_DOWNLOADING) {
+    if (ep->is_new || dlState == PODCAST_DOWNLOAD_DOWNLOADING || played) {
         auto sub = std::static_pointer_cast<EpisodeSubtitleView>(row.getSubtitleView());
         if (!sub) {
             sub = std::make_shared<EpisodeSubtitleView>();
             row.setSubtitleView(sub);
         }
-        sub->configure(ep->is_new, dlState == PODCAST_DOWNLOAD_DOWNLOADING, dlProgress, text, selected);
+        sub->configure(ep->is_new, dlState == PODCAST_DOWNLOAD_DOWNLOADING, dlProgress, text, played, selected);
     } else {
         row.setSubtitleView(nullptr);
         row.setSubtitleColor(Theme_getColor(THEME_ROLE_SECONDARY, selected));
         row.setSubtitle(text);
     }
+    return inProgress;
 }
 
 class EpisodesAdapter final : public ListAdapter {
@@ -454,6 +481,7 @@ public:
         list.start();
         syncVisibleRows();
         updateHints();
+        wasPlaying = Podcast_isActive();
         scheduleDownloadPoll();
     }
 
@@ -467,6 +495,7 @@ public:
         }
         syncVisibleRows();
         updateHints();
+        wasPlaying = Podcast_isActive();
     }
 
     void onTick() override {
@@ -532,24 +561,54 @@ private:
         return sel - 1;
     }
 
+    bool hasActiveEpisodeTransfer() const {
+        PodcastFeed* feed = Podcast_getSubscription(feedIndex);
+        if (!feed || feed->episode_count <= 0) return false;
+        const int count    = list.getItemCount();
+        const int firstVis = list.getFirstVisibleIndex();
+        const int lastVis  = list.getLastVisibleIndex();
+        const int start    = firstVis >= 0 ? std::max(1, firstVis) : 1;
+        const int end      = lastVis >= 1 ? std::min(count - 1, lastVis) : std::min(count - 1, 8);
+        auto isRowActive   = [&](int i) {
+            if (i < 1 || i >= count || adapter.getItemType(i) != kTypeEpisode) return false;
+            PodcastEpisode* ep = Podcast_getEpisode(feedIndex, i - 1);
+            if (!ep) return false;
+            const int dlState = Podcast_getEpisodeDownloadStatus(feed->feed_url, ep->guid, nullptr);
+            return dlState == PODCAST_DOWNLOAD_PENDING || dlState == PODCAST_DOWNLOAD_DOWNLOADING;
+        };
+        for (int i = start; i <= end; i++) {
+            if (isRowActive(i)) return true;
+        }
+        const int sel = list.getSelectedIndex();
+        if (sel >= 1 && (sel < start || sel > end) && isRowActive(sel)) return true;
+        return false;
+    }
+
+    // Returns true while the poll must refresh the rows after a cancel. The last refresh runs
+    // after the worker removed the partial file.
+    bool isCancelCleanupPending() {
+        if (cancelRefreshTicks.empty()) return false;
+        PodcastFeed* feed = Podcast_getSubscription(feedIndex);
+        std::erase_if(cancelRefreshTicks, [feed](auto& entry) {
+            return !feed || --entry.second <= 0 || !Podcast_episodeFileExists(feed, entry.first);
+        });
+        return true;
+    }
+
     void scheduleDownloadPoll() {
         getScheduler().postDelayed(
             [this] {
-                int queueCount             = 0;
-                PodcastDownloadItem* queue = Podcast_getDownloadQueue(&queueCount);
-                bool downloading           = false;
-                for (int i = 0; i < queueCount; i++) {
-                    if (queue[i].status == PODCAST_DOWNLOAD_DOWNLOADING ||
-                        queue[i].status == PODCAST_DOWNLOAD_PENDING) {
-                        downloading = true;
-                        break;
-                    }
-                }
-                if (downloading || wasDownloading) {
+                const bool downloading = Podcast_isDownloading() && hasActiveEpisodeTransfer();
+                const bool playing     = Podcast_isActive();
+                const bool stopped     = wasPlaying && !playing;
+                const bool cancelling  = isCancelCleanupPending();
+                if (downloading || wasDownloading || cancelling || playing != wasPlaying || refreshAfterStop) {
                     syncVisibleRows();
                     updateHints();
                 }
-                wasDownloading = downloading;
+                // The episode can become played some frames after the playback stops
+                refreshAfterStop = stopped;
+                wasPlaying       = playing;
                 scheduleDownloadPoll();
             },
             250);
@@ -566,11 +625,15 @@ private:
         const int lastVis  = list.getLastVisibleIndex();
         const int start    = firstVis >= 0 ? std::max(1, firstVis) : 1;
         // Before the first layout, ListView reports firstVisible = lastVisible = 0 (summary only)
-        const int end      = lastVis >= 1 ? std::min(count - 1, lastVis) : std::min(count - 1, 8);
-        const int sel      = list.getSelectedIndex();
-        auto syncIndex = [&](int i) {
+        const int end           = lastVis >= 1 ? std::min(count - 1, lastVis) : std::min(count - 1, 8);
+        const int sel           = list.getSelectedIndex();
+        bool renderedInProgress = false;
+        auto syncIndex          = [&](int i) {
             if (i >= 1 && i < count && adapter.getItemType(i) == kTypeEpisode) {
-                syncEpisodeRow(static_cast<RichListRowView&>(list.getItemView(i)), feed, feedIndex, i - 1, i == sel);
+                if (syncEpisodeRow(static_cast<RichListRowView&>(list.getItemView(i)), feed, feedIndex, i - 1,
+                                   i == sel)) {
+                    renderedInProgress = true;
+                }
             }
         };
         for (int i = start; i <= end; i++) syncIndex(i);
@@ -580,6 +643,7 @@ private:
             (lastSyncedSelection < start || lastSyncedSelection > end)) {
             syncIndex(lastSyncedSelection);
         }
+        wasDownloading      = renderedInProgress;
         lastSyncedSelection = sel;
         lastSyncedFirst     = firstVis;
         lastSyncedLast      = lastVis;
@@ -622,6 +686,8 @@ private:
             Toast_show(Podcast_cancelEpisodeDownload(feed->feed_url, ep->guid) == 0 ? "Download cancelled"
                                                                                     : "Cancel failed",
                        TOAST_DURATION);
+            // The worker deletes the partial file after the queue entry is gone
+            cancelRefreshTicks[epIdx] = kCancelRefreshTicks;
             syncVisibleRows();
             updateHints();
             return;
@@ -692,6 +758,10 @@ private:
     EpisodesAdapter adapter;
     ListPageController list{getScreenView(), getScheduler(), *this};
     bool wasDownloading     = false;
+    bool wasPlaying         = false;
+    bool refreshAfterStop   = false;
+    // Polls left, for each episode index with a cancel, until the refresh stops
+    std::unordered_map<int, int> cancelRefreshTicks;
     int lastSyncedSelection = -1;
     int lastEpisodeCount    = -1;
     int lastSyncedFirst     = -1;

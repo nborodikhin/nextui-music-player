@@ -1442,6 +1442,11 @@ int Podcast_loadAndSeek(PodcastFeed* feed, int episode_index) {
 
     if (Player_load(local_path) == 0) {
         current_episode_duration_sec = ep->duration_sec;
+        // An episode that plays again is not played until it ends again
+        if (ep->progress_sec == -1) {
+            ep->progress_sec = 0;
+            Podcast_saveProgress(feed->feed_url, ep->guid, 0);
+        }
         if (ep->progress_sec > 0) {
             Player_seek(ep->progress_sec * 1000);
         }
@@ -1740,9 +1745,26 @@ static int Podcast_startDownloads(void) {
 // What the download callback needs beyond the byte count: the episode whose row
 // shows the percentage, and the size the server promised
 typedef struct {
-    PodcastDownloadItem* item;
-    long                 total_bytes;
+    const char* feed_url;
+    const char* episode_guid;
+    long        total_bytes;
 } EpisodeProgress;
+
+static void update_download_item(const char* feed_url, const char* episode_guid,
+                                 int status, int progress_percent, int retry_count) {
+    if (!feed_url || !episode_guid) return;
+    pthread_mutex_lock(&download_mutex);
+    for (int i = 0; i < download_queue_count; i++) {
+        if (strcmp(download_queue[i].feed_url, feed_url) == 0 &&
+            strcmp(download_queue[i].episode_guid, episode_guid) == 0) {
+            if (status >= 0) download_queue[i].status = (PodcastDownloadStatus)status;
+            if (progress_percent >= 0) download_queue[i].progress_percent = progress_percent;
+            if (retry_count >= 0) download_queue[i].retry_count = retry_count;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&download_mutex);
+}
 
 static bool episode_progress(long downloaded, int speed_bps, void* ctx) {
     EpisodeProgress* progress = (EpisodeProgress*)ctx;
@@ -1750,7 +1772,7 @@ static bool episode_progress(long downloaded, int speed_bps, void* ctx) {
     if (progress->total_bytes > 0) {
         // Hold at 99 until the transfer is verified; 100 is the caller's to set
         int pct = (int)((downloaded * 100) / progress->total_bytes);
-        progress->item->progress_percent = pct > 99 ? 99 : pct;
+        update_download_item(progress->feed_url, progress->episode_guid, -1, pct > 99 ? 99 : pct, -1);
     }
 
     download_progress.speed_bps = speed_bps;
@@ -1768,31 +1790,38 @@ static void* download_thread_func(void* arg) {
     // Prevent device auto-sleep during downloads
     ModuleCommon_setAutosleepDisabled(true);
 
-    for (int i = 0; i < download_queue_count && !download_should_stop; i++) {
-        PodcastDownloadItem* item = &download_queue[i];
-
-        if (item->status != PODCAST_DOWNLOAD_PENDING) {
+    for (int i = 0; !download_should_stop; i++) {
+        pthread_mutex_lock(&download_mutex);
+        if (i >= download_queue_count) {
+            pthread_mutex_unlock(&download_mutex);
+            break;
+        }
+        if (download_queue[i].status != PODCAST_DOWNLOAD_PENDING) {
+            pthread_mutex_unlock(&download_mutex);
             continue;
         }
+        download_queue[i].status = PODCAST_DOWNLOAD_DOWNLOADING;
+        download_queue[i].progress_percent = 0;
+        download_queue[i].retry_count = 0;
+        PodcastDownloadItem current = download_queue[i];
+        pthread_mutex_unlock(&download_mutex);
 
         download_progress.current_index = i;
-        strncpy(download_progress.current_title, item->episode_title, PODCAST_MAX_TITLE - 1);
-        item->status = PODCAST_DOWNLOAD_DOWNLOADING;
-        item->progress_percent = 0;
-        item->retry_count = 0;
+        strncpy(download_progress.current_title, current.episode_title, PODCAST_MAX_TITLE - 1);
         download_progress.speed_bps = 0;
         download_progress.eta_sec = 0;
 
         // Create directory for podcast (sanitize feed title for directory name)
         char safe_feed[256];
-        strncpy(safe_feed, item->feed_title, sizeof(safe_feed) - 1);
+        strncpy(safe_feed, current.feed_title, sizeof(safe_feed) - 1);
         safe_feed[sizeof(safe_feed) - 1] = '\0';
         sanitize_for_filename(safe_feed);
 
         char dir_path[512];
         snprintf(dir_path, sizeof(dir_path), "%s/%s", download_dir, safe_feed);
         if (!mkdir_p(dir_path)) {
-            item->status = PODCAST_DOWNLOAD_FAILED;
+            unlink(current.local_path);
+            update_download_item(current.feed_url, current.episode_guid, PODCAST_DOWNLOAD_FAILED, -1, -1);
             snprintf(download_progress.error_message, sizeof(download_progress.error_message),
                      "Cannot create download directory");
             download_progress.failed_count++;
@@ -1804,21 +1833,23 @@ static void* download_thread_func(void* arg) {
         if (statvfs(download_dir, &fs_stat) == 0) {
             unsigned long free_mb = (fs_stat.f_bavail * fs_stat.f_frsize) / (1024 * 1024);
             if (free_mb < 50) {
-                item->status = PODCAST_DOWNLOAD_FAILED;
+                unlink(current.local_path);
+                update_download_item(current.feed_url, current.episode_guid, PODCAST_DOWNLOAD_FAILED, -1, -1);
                 snprintf(download_progress.error_message, sizeof(download_progress.error_message),
                          "Low disk space (%lu MB free)", free_mb);
                 download_progress.failed_count++;
-                LOG_error("[Podcast] Low disk space (%lu MB), skipping: %s\n", free_mb, item->episode_title);
+                LOG_error("[Podcast] Low disk space (%lu MB), skipping: %s\n", free_mb, current.episode_title);
                 continue;
             }
         }
 
-        long file_size = wget_probe_size(item->url);
+        long file_size = wget_probe_size(current.url);
 
         // Ask the server how big the episode is, so progress can be a percentage
         EpisodeProgress progress = {
-            .item        = item,
-            .total_bytes = file_size,
+            .feed_url     = current.feed_url,
+            .episode_guid = current.episode_guid,
+            .total_bytes  = file_size,
         };
 
         // Retry loop with WiFi check and exponential backoff
@@ -1828,22 +1859,22 @@ static void* download_thread_func(void* arg) {
             // Check WiFi before each attempt
             if (!Wifi_ensureConnected(NULL, 0)) {
                 LOG_error("[Podcast] No network connection (attempt %d/%d): %s\n",
-                          retries + 1, PODCAST_MAX_RETRIES, item->episode_title);
+                          retries + 1, PODCAST_MAX_RETRIES, current.episode_title);
                 retries++;
-                item->retry_count = retries;
+                update_download_item(current.feed_url, current.episode_guid, -1, -1, retries);
                 if (retries < PODCAST_MAX_RETRIES) usleep(2000000);  // 2s backoff
                 continue;
             }
 
-            bytes = wget_download_file(item->url, item->local_path,
+            bytes = wget_download_file(current.url, current.local_path,
                                        episode_progress, &progress);
 
             if (bytes > 0 || download_should_stop) break;
 
             retries++;
-            item->retry_count = retries;
+            update_download_item(current.feed_url, current.episode_guid, -1, -1, retries);
             LOG_error("[Podcast] Download attempt %d/%d failed: %s\n",
-                      retries, PODCAST_MAX_RETRIES, item->episode_title);
+                      retries, PODCAST_MAX_RETRIES, current.episode_title);
             if (retries < PODCAST_MAX_RETRIES) {
                 usleep(2000000 * retries);  // Exponential backoff: 2s, 4s
             }
@@ -1855,23 +1886,22 @@ static void* download_thread_func(void* arg) {
 
         if (download_should_stop) {
             // Remove partial file if cancelled
-            unlink(item->local_path);
+            unlink(current.local_path);
             break;
         }
 
         if (bytes > 0) {
-            item->status = PODCAST_DOWNLOAD_COMPLETE;
-            item->progress_percent = 100;
+            update_download_item(current.feed_url, current.episode_guid, PODCAST_DOWNLOAD_COMPLETE, 100, -1);
             download_progress.completed_count++;
         } else {
-            item->status = PODCAST_DOWNLOAD_FAILED;
+            // Remove partial file before publishing failure so readers do not see it as downloaded
+            unlink(current.local_path);
+            update_download_item(current.feed_url, current.episode_guid, PODCAST_DOWNLOAD_FAILED, -1, -1);
             download_progress.failed_count++;
-            // Remove partial file after all retries exhausted
-            unlink(item->local_path);
             snprintf(download_progress.error_message, sizeof(download_progress.error_message),
                      "Download failed after %d attempts", PODCAST_MAX_RETRIES);
             LOG_error("[Podcast] Failed to download after %d retries: %s\n",
-                      PODCAST_MAX_RETRIES, item->url);
+                      PODCAST_MAX_RETRIES, current.url);
         }
     }
 
