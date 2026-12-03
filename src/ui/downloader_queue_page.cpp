@@ -31,7 +31,7 @@ constexpr const char* kEmptyRightHints[] = {"B", "BACK", nullptr};
 /** The progress of a download changes about once a second */
 constexpr uint32_t kRefreshMs = 250;
 
-void showQueueItem(RichListRowView& row, const DownloaderQueueItem& item, bool selected) {
+void updateQueueRow(RichListRowView& row, const DownloaderQueueItem& item, bool selected) {
     row.setTitle(item.title);
     if (item.status == DOWNLOADER_STATUS_DOWNLOADING) {
         auto progressView = std::static_pointer_cast<DownloadProgressView>(row.getSubtitleView());
@@ -96,7 +96,7 @@ public:
 
     std::shared_ptr<ListItemView> getView(int index) override {
         auto row = std::make_shared<RichListRowView>(Fonts_getMedium(), Fonts_getSmall());
-        showQueueItem(*row, items[static_cast<size_t>(index)], false);
+        updateQueueRow(*row, items[static_cast<size_t>(index)], false);
         return row;
     }
 
@@ -190,7 +190,7 @@ private:
         const int selected = list.getSelectedIndex();
         const int count    = std::min(list.getItemCount(), static_cast<int>(queue.size()));
         for (int i = 0; i < count; i++) {
-            showQueueItem(static_cast<RichListRowView&>(list.getItemView(i)), queue[static_cast<size_t>(i)], i == selected);
+            updateQueueRow(static_cast<RichListRowView&>(list.getItemView(i)), queue[static_cast<size_t>(i)], i == selected);
         }
     }
 
