@@ -60,6 +60,7 @@ public:
     bool canScrollUp() const override;
     bool canScrollDown() const override;
     int getShownBottom() const override;
+    ScrollExtent getScrollExtent() const override;
 
     void layout(UiLayoutContext& context) override;
 

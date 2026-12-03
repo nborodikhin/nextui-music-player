@@ -54,6 +54,14 @@ bool ScrollView::handleButton(const ButtonEvent& event) {
     return true;
 }
 
+ScrollExtent ScrollView::getScrollExtent() const {
+    return ScrollExtent{
+        .contentHeight = contentHeight,
+        .offset        = offset,
+        .shownHeight   = viewportHeight,
+    };
+}
+
 int ScrollView::getMaxOffset() const {
     return std::max(0, contentHeight - viewportHeight);
 }

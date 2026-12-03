@@ -2,19 +2,17 @@
 #define __UI_VIEW_LIST_DIALOG_VIEW_HPP__
 
 #include <string>
-#include <vector>
 
 #include "ui/view/dialog_view.hpp"
 #include "ui/view/list_adapter.hpp"
 #include "ui/view/list_view.hpp"
-#include "ui/view/scroll_indicator_view.hpp"
 #include "ui/view/ui_view.hpp"
 
 /**
  * A dialog with a list: a title, the rows of an adapter, and a hint line, in the middle of the
  * space that the parent gives. It shows as many whole rows as the space holds, and is no higher
- * than its rows need. A scroll indicator shows at each end of the rows where more rows are. The
- * page gives the list its adapter and keeps the adapter.
+ * than its rows need. A scrollbar shows at the right of the rows while more rows exist than fit.
+ * The page gives the list its adapter and keeps the adapter.
  */
 class ListDialogView : public UiLayout {
 public:
@@ -33,28 +31,16 @@ private:
     // The page reaches the list through the controller, which keeps the selection that it shows
     friend class ListPageController;
 
-    /**
-     * The whole rows that fit in the room that the dialog gives. While more rows exist than fit,
-     * it keeps the room of the down indicator under them.
-     */
+    /** The whole rows that fit in the room that the dialog gives. */
     class RowsView : public UiLayout {
     public:
         void layout(UiLayoutContext& context) override;
 
         ListView listView;
-        /** The height of the down indicator, which the rows keep free while more rows exist */
-        int reservedBottom = 0;
-        /** The rectangle of the list on the screen after the last layout */
-        SDL_Rect listRect = {0, 0, 0, 0};
-
-    private:
-        std::vector<int> rowHeights;
     };
 
     RowsView rows;
     DialogView dialog;
-    ScrollIndicatorView scrollUpView{ScrollIndicatorView::Direction::Up};
-    ScrollIndicatorView scrollDownView{ScrollIndicatorView::Direction::Down};
 };
 
 #endif

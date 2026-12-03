@@ -180,6 +180,12 @@ void MultilineTextView::setLineHeight(int height) {
     dirty           = true;
 }
 
+void MultilineTextView::setCentered(bool newCentered) {
+    if (newCentered == centered) return;
+    centered = newCentered;
+    dirty    = true;
+}
+
 void MultilineTextView::setMaxLines(int count) {
     if (count == maxLines) return;
     maxLines = count;
@@ -207,6 +213,7 @@ void MultilineTextView::freeRuns() {
         if (run.bitmap) SDL_FreeSurface(run.bitmap);
     }
     runs.clear();
+    lineWidths.clear();
 }
 
 void MultilineTextView::wrap(int width) {
@@ -221,6 +228,9 @@ void MultilineTextView::wrap(int width) {
     const SDL_Color white = {255, 255, 255, 255};
     LineBuilder builder(font, width, wrapMode == Wrap::Characters, [this, white](const std::string& part, ThemeRole role, int x, int line) {
         runs.push_back(Run{TTF_RenderUTF8_Blended(font, part.c_str(), white), role, x, line});
+        if (static_cast<int>(lineWidths.size()) <= line) lineWidths.resize(static_cast<size_t>(line) + 1, 0);
+        int& lineWidth = lineWidths[static_cast<size_t>(line)];
+        lineWidth      = std::max(lineWidth, x + measure(font, part));
     });
     for (const TextSpan& span : text.getSpans()) builder.addSpan(span);
     lineCount = builder.finish();
@@ -254,7 +264,8 @@ void MultilineTextView::draw(UiDrawContext& context) {
         const SDL_Color color = Theme_getColor(run.role, false);
         SDL_SetSurfaceBlendMode(run.bitmap, SDL_BLENDMODE_BLEND);
         SDL_SetSurfaceColorMod(run.bitmap, color.r, color.g, color.b);
-        SDL_Rect at = {run.x, run.line * lineHeight + textTop, 0, 0};
+        const int indent = centered ? (target->w - lineWidths[static_cast<size_t>(run.line)]) / 2 : 0;
+        SDL_Rect at      = {indent + run.x, run.line * lineHeight + textTop, 0, 0};
         SDL_BlitSurface(run.bitmap, nullptr, target, &at);
     }
 }

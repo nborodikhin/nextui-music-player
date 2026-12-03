@@ -1,7 +1,9 @@
 #include "ui/view/dialog_view.hpp"
 
 #include <algorithm>
+#include <array>
 
+#include "ui_fonts.h"
 #include "ui_theme.h"
 
 // The NextUI headers declare C functions and have no guard of their own
@@ -10,7 +12,23 @@ extern "C" {
 #include "api.h"
 }
 
+using namespace input;
+
 namespace {
+
+constexpr std::array<ButtonRequest, 8> kRequests = {
+    request::Repeat{Button::DpadUp},
+    request::Repeat{Button::DpadDown},
+    request::Repeat{Button::DpadLeft},
+    request::Repeat{Button::DpadRight},
+    request::Repeat{Button::AnalogUp},
+    request::Repeat{Button::AnalogDown},
+    request::Repeat{Button::AnalogLeft},
+    request::Repeat{Button::AnalogRight},
+};
+
+/** Returns the height of a line of the text of a dialog, which is the move of UP and DOWN. */
+int getLineHeight() { return Fonts_getMetric(Fonts_getSmall(), FONT_METRIC_LINE_HEIGHT); }
 
 void fill(SDL_Surface* surface, const SDL_Rect& rect, SDL_Color color) {
     SDL_FillRect(surface, &rect, SDL_MapRGBA(surface->format, color.r, color.g, color.b, 255));
@@ -39,6 +57,49 @@ DialogView::DialogView(int width, Alignment alignment, TTF_Font* titleFont, TTF_
     hint.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
 }
 
+void DialogView::setContent(UiView* newContent) {
+    content = newContent;
+    scrollView.setContent(newContent);
+    if (newContent) {
+        setScrollbarTarget(scrollView);
+    } else {
+        scrolling = nullptr;
+        scrollbar.reset();
+    }
+}
+
+void DialogView::setScrollingContent(UiView* newContent, const ScrollingView& newScrolling) {
+    content = newContent;
+    scrollView.setContent(nullptr);
+    setScrollbarTarget(newScrolling);
+}
+
+void DialogView::setScrollbarTarget(const ScrollingView& target) {
+    if (scrolling == &target && scrollbar) return;
+    scrolling = &target;
+    scrollbar = std::make_unique<ScrollbarView>(target);
+}
+
+std::span<const ButtonRequest> DialogView::getButtonRequests() {
+    return kRequests;
+}
+
+bool DialogView::handleButton(const ButtonEvent& event) {
+    if (scrolling != &scrollView) return false;
+    if (event.isSingleButton(Button::DpadUp) || event.isSingleButton(Button::AnalogUp)) {
+        scrollView.scrollBy(-getLineHeight());
+    } else if (event.isSingleButton(Button::DpadDown) || event.isSingleButton(Button::AnalogDown)) {
+        scrollView.scrollBy(getLineHeight());
+    } else if (event.isSingleButton(Button::DpadLeft) || event.isSingleButton(Button::AnalogLeft)) {
+        scrollView.scrollPage(-1);
+    } else if (event.isSingleButton(Button::DpadRight) || event.isSingleButton(Button::AnalogRight)) {
+        scrollView.scrollPage(1);
+    } else {
+        return false;
+    }
+    return true;
+}
+
 void DialogView::layout(UiLayoutContext& context) {
     const UiSize space        = context.getMaxSize();
     const int padding         = SCALE1(15);
@@ -51,22 +112,44 @@ void DialogView::layout(UiLayoutContext& context) {
     // The content gets the height that the dialog leaves inside the margins of the screen
     const int chrome      = top + titleHeight + gap + gap + hintHeight + gap;
     const int contentRoom = std::max(0, space.h - 2 * SCALE1(PADDING) - chrome);
-    const UiSize contentSize =
-        content ? measuring.layoutChild(*content, SDL_Rect{0, 0, textWidth, contentRoom}).getSize() : UiSize{};
-    const int contentHeight = contentSize.h;
-    const int bodyHeight = content ? contentHeight + gap : 0;
-    const int height      = top + titleHeight + gap + bodyHeight + hintHeight + gap;
+    // The content keeps the width of the scrollbar free also when the scrollbar hides, thus it
+    // wraps the same way in the two cases
+    const int contentWidth = textWidth - ScrollbarView::getWidth();
+    UiSize contentSize     = {0, 0};
+    bool overflows         = false;
+    if (content) {
+        contentSize = measuring.layoutChild(*content, SDL_Rect{0, 0, contentWidth, contentRoom}).getSize();
+        if (scrolling == &scrollView) {
+            overflows = contentSize.h > contentRoom;
+            // A text that scrolls shows whole lines
+            const int line = getLineHeight();
+            if (overflows) contentSize.h = contentRoom >= line ? contentRoom / line * line : contentRoom;
+        } else {
+            const ScrollExtent extent = scrolling->getScrollExtent();
+            overflows                 = extent.contentHeight > extent.shownHeight;
+        }
+    }
+    const int bodyHeight = content ? contentSize.h + gap : 0;
+    const int height     = top + titleHeight + gap + bodyHeight + hintHeight + gap;
 
     const SDL_Rect surface = {(space.w - width) / 2, (space.h - height) / 2, width, height};
     context.layoutChild(frame, surface);
     layoutText(context, measuring, title, surface, surface.y + top);
     int y = surface.y + top + titleHeight + gap;
     if (content) {
-        const int x = alignment == Alignment::Center ? surface.x + (surface.w - contentSize.w) / 2
-                                                     : surface.x + padding;
-        // The same width as the measure, thus a text with an ellipsis does not render again
-        context.layoutChild(*content, SDL_Rect{x, y, textWidth, contentHeight});
-        y += contentHeight + gap;
+        // While the scrollbar hides, the content is in the middle of the room of the two
+        const int columnX = surface.x + padding + (overflows ? 0 : ScrollbarView::getWidth() / 2);
+        const int x       = alignment == Alignment::Center ? columnX + (contentWidth - contentSize.w) / 2 : columnX;
+        if (scrolling == &scrollView) {
+            context.layoutChild(scrollView, SDL_Rect{x, y, contentSize.w, contentSize.h});
+        } else {
+            // The same width as the measure, thus a text with an ellipsis does not render again
+            context.layoutChild(*content, SDL_Rect{x, y, contentWidth, contentSize.h});
+        }
+        // The scrollbar reads the extent of the content of this frame
+        context.layoutChild(*scrollbar, SDL_Rect{surface.x + padding + contentWidth, y,
+                                                 ScrollbarView::getWidth(), contentSize.h});
+        y += contentSize.h + gap;
     }
     layoutText(context, measuring, hint, surface, y);
 }
