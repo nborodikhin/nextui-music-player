@@ -305,7 +305,7 @@ TEST(sqlite_is_the_device_version) {
 
 TEST(fresh_database_gets_schema) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_begin());
     CHECK(Db_rollback());
     CHECK_EQ_INT(sqlite_user_version(database_path), 14);
@@ -352,7 +352,7 @@ TEST(settings_file_migration_runs_ordered_actions) {
                       "CREATE TABLE settings (name TEXT PRIMARY KEY NOT NULL, type TEXT NOT NULL, "
                       "value NOT NULL);"
                       "PRAGMA user_version = 1"));
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
 
     DbSettingsResult* result = Db_readSettings();
     CHECK(result != NULL);
@@ -365,7 +365,7 @@ TEST(settings_file_migration_runs_ordered_actions) {
     CHECK(!sqlite_setting_value(database_path, "auto_update", value, sizeof(value)));
 
     Db_quit();
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(access(settings_path, F_OK) != 0);
     stop_test();
 }
@@ -392,14 +392,14 @@ TEST(failed_settings_migration_keeps_no_partial_rows) {
                       "WHEN NEW.name = 'bass_filter_hz' "
                       "BEGIN SELECT RAISE(ABORT, 'test'); END;"
                       "PRAGMA user_version = 1"));
-    CHECK(!Db_initInternal(database_path));
+    CHECK(!Db_initInternal(database_path, NULL));
     CHECK_EQ_INT(sqlite_settings_count(database_path), 0);
     CHECK_EQ_INT(sqlite_user_version(database_path), 3);
     CHECK(access(settings_path, F_OK) == 0);
 
     Db_quit();
     CHECK(sqlite_exec(database_path, "DROP TRIGGER fail_bass"));
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK_EQ_INT(sqlite_settings_count(database_path), 2);
     CHECK_EQ_INT(sqlite_user_version(database_path), 14);
     CHECK(access(settings_path, F_OK) != 0);
@@ -422,7 +422,7 @@ TEST(auto_update_on_becomes_stable_channel) {
     CHECK(start_test());
     CHECK(create_version_6_database(
         "INSERT INTO settings VALUES ('auto_update', 'bool', 'true');"));
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(sqlite_setting_is(database_path, "update_channel", "string", "stable"));
     CHECK_EQ_INT(sqlite_settings_count(database_path), 1);
     stop_test();
@@ -432,7 +432,7 @@ TEST(auto_update_off_becomes_off_channel) {
     CHECK(start_test());
     CHECK(create_version_6_database(
         "INSERT INTO settings VALUES ('auto_update', 'bool', 'false');"));
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(sqlite_setting_is(database_path, "update_channel", "string", "off"));
     CHECK_EQ_INT(sqlite_settings_count(database_path), 1);
     stop_test();
@@ -442,7 +442,7 @@ TEST(no_auto_update_row_gives_no_channel_row) {
     CHECK(start_test());
     CHECK(create_version_6_database(
         "INSERT INTO settings VALUES ('soft_limiter', 'int', '1');"));
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     char value[16];
     CHECK(!sqlite_setting_value(database_path, "update_channel", value, sizeof(value)));
     CHECK_EQ_INT(sqlite_settings_count(database_path), 1);
@@ -453,10 +453,10 @@ TEST(selected_channel_stays_after_restart) {
     CHECK(start_test());
     CHECK(create_version_6_database(
         "INSERT INTO settings VALUES ('auto_update', 'bool', 'true');"));
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_saveStringSetting("update_channel", "beta"));
     Db_quit();
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(sqlite_setting_is(database_path, "update_channel", "string", "beta"));
     stop_test();
 }
@@ -465,7 +465,9 @@ TEST(open_failure_leaves_no_database) {
     CHECK(start_test());
     char missing_path[sizeof(database_path)];
     snprintf(missing_path, sizeof(missing_path), "%s/missing/music-player.db", temp_dir);
-    CHECK(!Db_initInternal(missing_path));
+    DbInitFailure failure = {.kind = DB_INIT_FAILURE_NEWER_SCHEMA};
+    CHECK(!Db_initInternal(missing_path, &failure));
+    CHECK_EQ_INT(failure.kind, DB_INIT_FAILURE_OTHER);
     CHECK(!Db_begin());
     CHECK(strstr(log_text, "remain open") == NULL);
     DbSettingsResult* result = Db_readSettings();
@@ -483,7 +485,7 @@ TEST(damaged_file_gives_its_path_and_the_sqlite_message) {
         for (int i = 0; i < 64; i++) fputs("this is not a SQLite file\n", file);
         fclose(file);
     }
-    CHECK(!Db_initInternal(database_path));
+    CHECK(!Db_initInternal(database_path, NULL));
     CHECK(strstr(log_text, database_path) != NULL);
     CHECK(strstr(log_text, "not a database") != NULL);
     stop_test();
@@ -492,7 +494,11 @@ TEST(damaged_file_gives_its_path_and_the_sqlite_message) {
 TEST(newer_database_is_not_changed) {
     CHECK(start_test());
     CHECK(sqlite_exec(database_path, "PRAGMA user_version = 99"));
-    CHECK(!Db_initInternal(database_path));
+    DbInitFailure failure = {.kind = DB_INIT_FAILURE_OTHER};
+    CHECK(!Db_initInternal(database_path, &failure));
+    CHECK_EQ_INT(failure.kind, DB_INIT_FAILURE_NEWER_SCHEMA);
+    CHECK_EQ_INT(failure.file_version, 99);
+    CHECK_EQ_INT(failure.binary_version, 14);
     CHECK(!Db_begin());
     CHECK(strstr(log_text, "remain open") == NULL);
     CHECK_EQ_INT(sqlite_user_version(database_path), 99);
@@ -500,15 +506,25 @@ TEST(newer_database_is_not_changed) {
     stop_test();
 }
 
+TEST(negative_schema_version_is_not_a_newer_database) {
+    CHECK(start_test());
+    CHECK(sqlite_exec(database_path, "PRAGMA user_version = -1"));
+    DbInitFailure failure = {.kind = DB_INIT_FAILURE_NEWER_SCHEMA};
+    CHECK(!Db_initInternal(database_path, &failure));
+    CHECK_EQ_INT(failure.kind, DB_INIT_FAILURE_OTHER);
+    CHECK_EQ_INT(sqlite_user_version(database_path), -1);
+    stop_test();
+}
+
 TEST(failed_schema_migration_rolls_back) {
     CHECK(start_test());
     CHECK(sqlite_exec(database_path, "CREATE TABLE settings (wrong INTEGER)"));
-    CHECK(!Db_initInternal(database_path));
+    CHECK(!Db_initInternal(database_path, NULL));
     CHECK(!Db_begin());
     CHECK(strstr(log_text, "remain open") == NULL);
     CHECK_EQ_INT(sqlite_user_version(database_path), 0);
     CHECK(sqlite_exec(database_path, "DROP TABLE settings"));
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK_EQ_INT(sqlite_user_version(database_path), 14);
     stop_test();
 }
@@ -522,7 +538,7 @@ TEST(resume_file_is_removed_without_copying) {
         "position_ms=90000\n";
     CHECK(write_resume_file(resume));
     CHECK(create_schema_before_the_index(database_path));
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
 
     DbLastPlayedResult* last_played = Db_readLastPlayed();
     CHECK(!last_played);
@@ -536,7 +552,7 @@ TEST(resume_file_is_removed_without_copying) {
 
 TEST(settings_save_read_and_reset) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_execute("DELETE FROM settings"));
     CHECK(Db_saveIntSetting("int", 42));
     CHECK(Db_saveBoolSetting("bool", true));
@@ -554,7 +570,7 @@ TEST(settings_save_read_and_reset) {
     Db_freeResult(saved);
 
     Db_quit();
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     DbSettingsResult* restored = Db_readSettings();
     CHECK(restored != NULL);
     CHECK(restored && restored->count == 3);
@@ -564,7 +580,7 @@ TEST(settings_save_read_and_reset) {
 
 TEST(result_frees_through_shared_header) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_saveStringSetting("shared", "result"));
 
     DbSettingsResult* result = Db_readSettings();
@@ -576,7 +592,7 @@ TEST(result_frees_through_shared_header) {
 
 TEST(index_reads_copy_rows) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_execute(
         "INSERT INTO dirs (id, parent_id, path, filename) VALUES "
         "(101, " ROOT_DIR_SQL ", 'b', 'b'),"
@@ -672,7 +688,7 @@ TEST(index_reads_copy_rows) {
 
 TEST(file_pages_use_keyset_tokens) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_execute(
         "INSERT INTO dirs (id, parent_id, path, filename) "
         "VALUES (101, " ROOT_DIR_SQL ", 'Page', 'Page')"));
@@ -712,7 +728,7 @@ TEST(file_pages_use_keyset_tokens) {
 
 TEST(file_pages_keep_case_ties_and_deleted_tokens) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_execute(
         "INSERT INTO dirs (id, parent_id, path, filename) "
         "VALUES (101, " ROOT_DIR_SQL ", 'Tie', 'Tie')"));
@@ -741,7 +757,7 @@ TEST(file_pages_keep_case_ties_and_deleted_tokens) {
 
 TEST(file_pages_match_exact_subtrees) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_execute(
         "INSERT INTO dirs (id, parent_id, path, filename) VALUES "
         "(101, " ROOT_DIR_SQL ", '50%_off', '50%_off'),"
@@ -819,7 +835,7 @@ static int add_file_row(int parent_id, const char* filename, DbFileType type) {
 
 TEST(listing_reads_leave_data_version_and_nest_in_transactions) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     int child_id = 0;
     CHECK((child_id = Db_addDir(Db_getRootDirId(), "Child", "Child")) > 0);
     CHECK(add_file_row(Db_getRootDirId(), "song.mp3", DB_FILE_TYPE_MUSIC) > 0);
@@ -849,7 +865,7 @@ TEST(listing_reads_leave_data_version_and_nest_in_transactions) {
 
 TEST(file_pages_walk_directories_depth_first) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     // "Albums B" sorts before "Albums/Blue" by path, but after the whole "Albums" tree
     // in a depth-first walk.
     CHECK(Db_execute(
@@ -887,7 +903,7 @@ TEST(file_pages_walk_directories_depth_first) {
 
 TEST(failed_listing_count_returns_no_result) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_addDir(Db_getRootDirId(), "Child", "Child") > 0);
     // The subdirectory count succeeds and the file count fails.
     CHECK(Db_execute("ALTER TABLE files RENAME TO files_moved"));
@@ -899,7 +915,7 @@ TEST(failed_listing_count_returns_no_result) {
 
 TEST(a_failed_statement_reports_a_database_error) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_execute("ALTER TABLE files RENAME TO files_moved"));
     ErrorStub_clear();
     DbReadDirResult* contents = Db_readDir(Db_getRootDirId());
@@ -912,7 +928,7 @@ TEST(a_failed_statement_reports_a_database_error) {
 
 TEST(a_read_of_an_absent_row_reports_no_error) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     ErrorStub_clear();
     DbDirResult* directory = Db_getDir(999999);
     CHECK(directory == NULL);
@@ -923,7 +939,7 @@ TEST(a_read_of_an_absent_row_reports_no_error) {
 
 TEST(settings_read_skips_unknown_types) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_execute("DELETE FROM settings"));
     CHECK(Db_execute("INSERT INTO settings (name, type, value) VALUES "
                      "('odd', 'other', 1), ('kept', 'int', 3)"));
@@ -937,7 +953,7 @@ TEST(settings_read_skips_unknown_types) {
 
 TEST(missing_rows_read_as_absent) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
 
     DbDirResult* dir = Db_getDir(99999);
     DbDirResult* dir_by_path = Db_getDirByPath("Missing");
@@ -972,7 +988,7 @@ TEST(missing_rows_read_as_absent) {
 
 TEST(index_writes_and_silent_position_update) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
 
     int dir_id = 0;
     int child_id = 0;
@@ -1036,7 +1052,7 @@ TEST(index_writes_and_silent_position_update) {
 
 TEST(execute_sql) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
 
     int before = Db_dataVersion();
     CHECK(Db_execute("CREATE TABLE execute_values (value TEXT)"));
@@ -1156,7 +1172,7 @@ TEST(statement_wrapper_reports_state) {
 
 TEST(result_is_a_copy_and_tracks_commits) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_execute("DELETE FROM settings"));
     CHECK(Db_saveStringSetting("key", "old"));
 
@@ -1177,7 +1193,7 @@ TEST(result_is_a_copy_and_tracks_commits) {
 
 TEST(rollback_keeps_data_version_increment) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_execute("DELETE FROM settings"));
     int before = Db_dataVersion();
     DbSettingsResult* result = Db_readSettings();
@@ -1200,7 +1216,7 @@ TEST(rollback_keeps_data_version_increment) {
 
 TEST(writes_in_one_transaction_change_version_per_write) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
 
     int before = Db_dataVersion();
     CHECK(Db_saveStringSetting("single", "write"));
@@ -1239,7 +1255,7 @@ static void* settings_worker(void* unused) {
 
 TEST(thread_connections_isolate_uncommitted_rows) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(pthread_barrier_init(&worker_ready, NULL, 2) == 0);
     CHECK(pthread_barrier_init(&worker_release, NULL, 2) == 0);
 
@@ -1274,7 +1290,7 @@ TEST(thread_connections_isolate_uncommitted_rows) {
 
 TEST(thread_connection_shares_settings) {
     CHECK(start_test());
-    CHECK(Db_initInternal(database_path));
+    CHECK(Db_initInternal(database_path, NULL));
     CHECK(Db_execute("DELETE FROM settings"));
 
     pthread_t worker;
@@ -1303,6 +1319,7 @@ int main(void) {
     RUN(open_failure_leaves_no_database);
     RUN(damaged_file_gives_its_path_and_the_sqlite_message);
     RUN(newer_database_is_not_changed);
+    RUN(negative_schema_version_is_not_a_newer_database);
     RUN(failed_schema_migration_rolls_back);
     RUN(resume_file_is_removed_without_copying);
     RUN(settings_save_read_and_reset);

@@ -195,14 +195,15 @@ int main(int argc, char* argv[]) {
     // The common module does not use the database, and the dialog below needs it
     ScopedInit moduleCommon{ModuleCommon_init, ModuleCommon_quit};
 
-    // The app does not run without its database. The dialog names the log, which gives the cause.
-    ScopedInit database{Db_init, Db_quit};
+    // The app does not run without its database. The dialog gives the cause, or names the log that gives it.
+    DbInitFailure databaseFailure{};
+    ScopedInit database{[&] { return Db_init(&databaseFailure); }, Db_quit};
     if (!database.value) {
         // A press during the splash is in the queue of the platform. The poll reads the queue, and
         // the reset drops what it read, thus that press does not close the dialog.
         PAD_poll();
         PadReset_run();
-        PageStack::run(DatabaseErrorDialogPage{}, display);
+        PageStack::run(DatabaseErrorDialogPage{databaseFailure}, display);
         return EXIT_FAILURE;
     }
 

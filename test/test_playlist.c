@@ -61,7 +61,7 @@ static bool start_test(void) {
     if (!write_file(PLAYLIST_MUSIC_PATH "/Small", "c.mp3")) return false;
     if (!write_file(PLAYLIST_MUSIC_PATH "/Small/Sub", "d.mp3")) return false;
     if (!write_file(PLAYLIST_MUSIC_PATH "/Small/Sub", "e.mp3")) return false;
-    if (!Db_initInternal(PLAYLIST_DATABASE_PATH)) return false;
+    if (!Db_initInternal(PLAYLIST_DATABASE_PATH, NULL)) return false;
     FileDb_start();
     int request = FileDb_scanAll();
     return FileDb_waitBlocking(request);

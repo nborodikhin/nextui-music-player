@@ -2022,11 +2022,47 @@ struct InputDriverTest {
 // The database error dialog closes on each button of the pad
 TEST(test_database_error_dialog_closes_on_a_pad_button) {
     using input::Button;
-    const DatabaseErrorDialogPage dialog;
+    const DatabaseErrorDialogPage dialog{DbInitFailure{}};
     for (Button button : {Button::A, Button::B, Button::X, Button::Y, Button::Start, Button::Select,
                           Button::DpadUp, Button::L1, Button::R2, Button::Menu, Button::Minus}) {
         CHECK(pressClosesDialog(dialog, {button}));
     }
+}
+
+// A text that is higher than the screen scrolls on the D-pad, and another button closes the dialog
+TEST(test_database_error_dialog_scrolls_a_long_text) {
+    using input::Button;
+    Fixture f;
+    RecordingPlayback playback;
+    PageStack stack(playback);
+    const DbInitFailure failure = {
+        .kind           = DB_INIT_FAILURE_NEWER_SCHEMA,
+        .file_version   = 17,
+        .binary_version = 14,
+    };
+    stack.start(DatabaseErrorDialogPage{failure}.createPageImpl(), f.compositor);
+    uint32_t now = 0;
+    auto frame   = [&] {
+        stack.tickInput();
+        stack.tickPages();
+        stack.layout(f.compositor);
+        stack.endFrame();
+        stack.beginPoll();
+        now += 16;
+        stack.startFrame(now);
+    };
+    auto press = [&](Button button) {
+        stack.getRawInput().onRawEvent({now, input::event::ButtonPressed{button}});
+        frame();
+        stack.getRawInput().onRawEvent({now, input::event::ButtonReleased{button}});
+        frame();
+    };
+    frame();
+    press(Button::DpadDown);
+    CHECK(!stack.isDone());
+    press(Button::A);
+    CHECK(stack.isDone());
+    stack.closeAll();
 }
 
 // A media key goes to the playback, and the database error dialog stays open
@@ -2034,7 +2070,7 @@ TEST(test_database_error_dialog_stays_open_at_a_media_key) {
     Fixture f;
     RecordingPlayback playback;
     PageStack stack(playback);
-    stack.start(DatabaseErrorDialogPage{}.createPageImpl(), f.compositor);
+    stack.start(DatabaseErrorDialogPage{DbInitFailure{}}.createPageImpl(), f.compositor);
     stack.startFrame(0);
     stack.getRawInput().onRawEvent({0, input::event::Media{input::MediaKey::PlayPause}});
     stack.tickInput();
@@ -2052,7 +2088,7 @@ TEST(test_database_error_dialog_ignores_a_press_from_before_the_reset) {
     Fixture f;
     RecordingPlayback playback;
     PageStack stack(playback);
-    stack.start(DatabaseErrorDialogPage{}.createPageImpl(), f.compositor);
+    stack.start(DatabaseErrorDialogPage{DbInitFailure{}}.createPageImpl(), f.compositor);
     input::InputDriver driver;
     const uint32_t a = input::getButtonBit(Button::A);
     uint32_t now     = 0;
@@ -2701,6 +2737,7 @@ int main() {
     RUN(test_quit_dialog_ignores_start_with_a_volume_button);
     RUN(test_confirm_dialog_gives_yes_on_a_and_no_on_b);
     RUN(test_database_error_dialog_closes_on_a_pad_button);
+    RUN(test_database_error_dialog_scrolls_a_long_text);
     RUN(test_database_error_dialog_stays_open_at_a_media_key);
     RUN(test_database_error_dialog_ignores_a_press_from_before_the_reset);
     RUN(test_status_group_refresh_with_the_same_pixels_changes_nothing);
