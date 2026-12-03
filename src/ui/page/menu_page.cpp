@@ -1,7 +1,7 @@
 #include "ui/page/menu_page.hpp"
 
 #include <algorithm>
-#include <optional>
+#include <cstring>
 #include <utility>
 
 #include "ui/view/list_row_view.hpp"
@@ -15,11 +15,11 @@
  */
 class MenuRowView final : public ListRowView {
 public:
-    /** Shows `row`. Returns: true when a text changed */
+    /** Shows `row`. Returns: true when a text, the icon or the A text changed */
     bool show(const MenuRow& row) {
         bool changed = setText(row.label);
-        if (row.icon && row.icon != icon) {
-            setLeftIcon(*row.icon);
+        if (row.icon != icon) {
+            setLeftIcon(row.icon);
             icon    = row.icon;
             changed = true;
         }
@@ -28,7 +28,11 @@ public:
         changed      = (value != row.value) || changed;
         value        = row.value;
         showValue();
-        return changed;
+        // The page shows the A text in its hints
+        const bool sameSelectText = selectText == row.selectText ||
+                                    (selectText && row.selectText && std::strcmp(selectText, row.selectText) == 0);
+        selectText = row.selectText;
+        return changed || !sameSelectText;
     }
 
     void setSelected(bool selected) override {
@@ -62,7 +66,8 @@ private:
 
     std::string value;
     std::string secondary;
-    std::optional<IconId> icon;
+    IconId icon            = ICON_NONE;
+    const char* selectText = nullptr;
     std::shared_ptr<TextView> valueView;
     std::shared_ptr<TextView> secondaryView;
 };

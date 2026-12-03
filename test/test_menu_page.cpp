@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <map>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -222,7 +221,7 @@ TEST(test_value_shows_its_arrows_only_while_the_row_is_selected) {
 /** A menu whose rows have an icon or none */
 class IconMenuAdapter final : public MenuAdapter {
 public:
-    std::optional<IconId> icon;
+    IconId icon = ICON_NONE;
 
 protected:
     std::vector<long> loadRowIds() const override { return {1}; }
@@ -246,6 +245,93 @@ TEST(test_new_icon_of_a_row_tells_the_change_of_the_row) {
     CHECK(listener.changedRows == (std::vector<int>{0}));
     adapter.reload();
     CHECK_EQ_SZ(listener.changedRows.size(), 1u);
+}
+
+TEST(test_removed_icon_of_a_row_tells_the_change_of_the_row) {
+    IconMenuAdapter adapter;
+    adapter.icon = ICON_FOLDER;
+    TestMenuListener listener;
+    adapter.reload();
+    adapter.setListener(&listener);
+    adapter.getView(0);
+    adapter.icon = ICON_NONE;
+    adapter.reload();
+    CHECK(listener.changedRows == (std::vector<int>{0}));
+}
+
+/** A menu whose row has its own A text or none */
+class SelectTextMenuAdapter final : public MenuAdapter {
+public:
+    const char* selectText = nullptr;
+
+protected:
+    std::vector<long> loadRowIds() const override { return {1}; }
+    MenuRow loadRow(long id) const override {
+        MenuRow row;
+        row.id         = id;
+        row.label      = "a";
+        row.selectText = selectText;
+        return row;
+    }
+};
+
+TEST(test_new_select_text_of_a_row_tells_the_change_of_the_row) {
+    SelectTextMenuAdapter adapter;
+    TestMenuListener listener;
+    adapter.reload();
+    adapter.setListener(&listener);
+    adapter.getView(0);
+    adapter.selectText = "QUEUED";
+    adapter.reload(1);
+    CHECK(listener.changedRows == (std::vector<int>{0}));
+    adapter.selectText = nullptr;
+    adapter.reload();
+    CHECK(listener.changedRows == (std::vector<int>{0, 0}));
+}
+
+TEST(test_same_select_text_of_a_row_tells_no_change) {
+    SelectTextMenuAdapter adapter;
+    adapter.selectText = "QUEUED";
+    TestMenuListener listener;
+    adapter.reload();
+    adapter.setListener(&listener);
+    adapter.getView(0);
+    // An equal text at another address is the same text
+    static const char kQueued[] = "QUEUED";
+    adapter.selectText          = kQueued;
+    adapter.reload();
+    CHECK(listener.changedRows.empty());
+}
+
+TEST(test_row_that_loses_its_icon_shows_the_label_at_the_left_edge) {
+    if (!Icons_isLoaded()) {
+        printf("    SKIP no icons at %s\n", RES_PATH);
+        return;
+    }
+    IconMenuAdapter plainAdapter;
+    plainAdapter.reload();
+    IconMenuAdapter adapter;
+    adapter.icon = ICON_FOLDER;
+    adapter.reload();
+    const std::shared_ptr<ListItemView> row = adapter.getView(0);
+    DrawFixture withIcon;
+    withIcon.frame(*row);
+    adapter.icon = ICON_NONE;
+    adapter.reload();
+    // The reload shows the row in the view that the list keeps
+    CHECK(adapter.getView(0) == row);
+    DrawFixture plain;
+    plain.frame(*plainAdapter.getView(0));
+    DrawFixture removed;
+    removed.frame(*row);
+    for (int y = 0; y < plain.screen->h; y++) {
+        for (int x = 0; x < kScreenW; x++) {
+            if (plain.pixelAt(x, y) != removed.pixelAt(x, y)) {
+                CHECK(false);
+                return;
+            }
+        }
+    }
 }
 
 TEST(test_row_with_an_icon_shows_it_before_the_label) {
@@ -299,6 +385,10 @@ int main() {
     RUN(test_secondary_text_shows_at_the_right_of_the_row);
     RUN(test_value_shows_its_arrows_only_while_the_row_is_selected);
     RUN(test_new_icon_of_a_row_tells_the_change_of_the_row);
+    RUN(test_removed_icon_of_a_row_tells_the_change_of_the_row);
+    RUN(test_new_select_text_of_a_row_tells_the_change_of_the_row);
+    RUN(test_same_select_text_of_a_row_tells_no_change);
+    RUN(test_row_that_loses_its_icon_shows_the_label_at_the_left_edge);
     RUN(test_row_with_an_icon_shows_it_before_the_label);
     Icons_quit();
     SDL_FreeSurface(themeScreen);
