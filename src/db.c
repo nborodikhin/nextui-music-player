@@ -257,7 +257,7 @@ static bool run_step(sqlite3* database, const DbMigrationStep* step) {
     return success;
 }
 
-static bool migrate(sqlite3* database) {
+static bool migrate(sqlite3* database, DbInitFailure* failure) {
     int version = 0;
     if (!read_schema_version(database, &version)) return false;
     DbMigrationStep* steps = DbSchema_getSteps();
@@ -271,9 +271,19 @@ static bool migrate(sqlite3* database) {
         free(steps);
         return false;
     }
-    if (version < 0 || version > schema_version) {
+    if (version < 0) {
+        LOG_error("[Db] database schema version %d is not valid\n", version);
+        free(steps);
+        return false;
+    }
+    if (version > schema_version) {
         LOG_error("[Db] database schema version %d is newer than binary version %d\n",
                   version, schema_version);
+        if (failure) {
+            failure->kind           = DB_INIT_FAILURE_NEWER_SCHEMA;
+            failure->file_version   = version;
+            failure->binary_version = schema_version;
+        }
         free(steps);
         return false;
     }
@@ -289,7 +299,8 @@ static bool migrate(sqlite3* database) {
     return success;
 }
 
-bool Db_init(void) {
+bool Db_init(DbInitFailure* failure) {
+    if (failure) *failure = (DbInitFailure){.kind = DB_INIT_FAILURE_OTHER};
     // The paths are on the stack, thus the log gives them also when no memory is free
     char path[MAX_PATH];
     char directory[MAX_PATH];
@@ -307,10 +318,11 @@ bool Db_init(void) {
                   strerror(errno));
         return false;
     }
-    return Db_initInternal(path);
+    return Db_initInternal(path, failure);
 }
 
-bool Db_initInternal(const char* path) {
+bool Db_initInternal(const char* path, DbInitFailure* failure) {
+    if (failure) *failure = (DbInitFailure){.kind = DB_INIT_FAILURE_OTHER};
     if (!path || !path[0]) {
         LOG_error("[Db] database path is empty\n");
         return false;
@@ -333,7 +345,7 @@ bool Db_initInternal(const char* path) {
     }
 
     sqlite3* database = (sqlite3*)pthread_getspecific(connection_key);
-    if (!migrate(database)) {
+    if (!migrate(database, failure)) {
         Db_quit();
         return false;
     }

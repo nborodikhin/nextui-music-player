@@ -46,7 +46,7 @@ static void reset_test_files(void) {
 static bool start_test(void) {
     reset_test_files();
     Resume_init();
-    return Db_initInternal(TEST_DATABASE_PATH);
+    return Db_initInternal(TEST_DATABASE_PATH, NULL);
 }
 
 static void stop_test(void) {

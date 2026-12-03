@@ -35,7 +35,7 @@ static const StringSetting test_string = {
 static bool start_test(void) {
     if (!mk_tempdir("settings-test", temp_dir, sizeof(temp_dir))) return false;
     snprintf(database_path, sizeof(database_path), "%s/music-player.db", temp_dir);
-    return Db_initInternal(database_path);
+    return Db_initInternal(database_path, NULL);
 }
 
 static void stop_test(void) {

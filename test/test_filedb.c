@@ -67,7 +67,7 @@ static bool start_test(void) {
     reset_test_tree();
     FileDb_setCardFunctions(NULL, NULL, NULL);
     ErrorStub_clear();
-    return Db_initInternal(FILEDB_DATABASE_PATH);
+    return Db_initInternal(FILEDB_DATABASE_PATH, NULL);
 }
 
 static void stop_test(void) {

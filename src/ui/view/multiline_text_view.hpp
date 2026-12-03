@@ -37,6 +37,9 @@ public:
     /** Pass the height of a line in pixels, or 0 for the line spacing of the font. */
     void setLineHeight(int height);
 
+    /** Returns the height of a line in pixels. */
+    int getLineHeight() const;
+
     /** Shows the first `count` lines only. Pass 0 to show each line. */
     void setMaxLines(int count);
 
@@ -64,7 +67,6 @@ private:
 
     void wrap(int width);
     void freeRuns();
-    int getLineHeight() const;
 
     TTF_Font* font;
     Wrap wrapMode = Wrap::Words;
