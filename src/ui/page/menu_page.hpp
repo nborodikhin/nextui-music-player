@@ -32,6 +32,8 @@ struct MenuRow {
     std::function<void(HorizontalDirection)> onChange;
     /** An icon before the label, in the color of the label. */
     IconId icon = ICON_NONE;
+    /** A small icon at the right of the row, before the secondary text. ICON_NONE for none. */
+    IconId badge = ICON_NONE;
     /** The text of the A hint while the row is selected. Null for the text that setSelectText() sets. */
     const char* selectText = nullptr;
 };
@@ -41,7 +43,7 @@ class MenuAdapterListener {
 public:
     /** Called when the ids of the rows changed. The owner reads the items of the list again. */
     virtual void onRowsChanged() = 0;
-    /** Called when a text, the icon or the A text of the row at `index` changed. */
+    /** Called when a text, an icon or the A text of the row at `index` changed. */
     virtual void onRowChanged(int index) = 0;
 
 protected:
@@ -73,7 +75,7 @@ protected:
 
 private:
     /**
-     * Shows the row at `index` in its view, when the view exists. Returns: true when a text, the icon
+     * Shows the row at `index` in its view, when the view exists. Returns: true when a text, an icon
      * or the A text changed
      */
     bool showRow(int index);

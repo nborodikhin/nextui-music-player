@@ -303,6 +303,62 @@ TEST(test_same_select_text_of_a_row_tells_no_change) {
     CHECK(listener.changedRows.empty());
 }
 
+/** A menu whose row has a duration and a badge or none */
+class BadgeMenuAdapter final : public MenuAdapter {
+public:
+    IconId badge = ICON_NONE;
+
+protected:
+    std::vector<long> loadRowIds() const override { return {1}; }
+    MenuRow loadRow(long id) const override {
+        MenuRow row;
+        row.id            = id;
+        row.label         = "a";
+        row.secondaryText = "3:00";
+        row.badge         = badge;
+        return row;
+    }
+};
+
+TEST(test_new_badge_of_a_row_tells_the_change_of_the_row) {
+    BadgeMenuAdapter adapter;
+    TestMenuListener listener;
+    adapter.reload();
+    adapter.setListener(&listener);
+    adapter.getView(0);
+    adapter.badge = ICON_DOWNLOAD;
+    adapter.reload();
+    CHECK(listener.changedRows == (std::vector<int>{0}));
+    adapter.reload();
+    CHECK_EQ_SZ(listener.changedRows.size(), 1u);
+    adapter.badge = ICON_NONE;
+    adapter.reload();
+    CHECK(listener.changedRows == (std::vector<int>{0, 0}));
+}
+
+TEST(test_badge_shows_before_the_secondary_text) {
+    if (!Icons_isLoaded()) {
+        printf("    SKIP no icons at %s\n", RES_PATH);
+        return;
+    }
+    BadgeMenuAdapter plainAdapter;
+    plainAdapter.reload();
+    BadgeMenuAdapter badgeAdapter;
+    badgeAdapter.badge = ICON_DOWNLOAD;
+    badgeAdapter.reload();
+    DrawFixture plain;
+    plain.frame(*plainAdapter.getView(0));
+    DrawFixture withBadge;
+    withBadge.frame(*badgeAdapter.getView(0));
+    CHECK(withBadge.getRightTextLeft() < plain.getRightTextLeft());
+    // The badge loses its place again
+    badgeAdapter.badge = ICON_NONE;
+    badgeAdapter.reload();
+    DrawFixture removed;
+    removed.frame(*badgeAdapter.getView(0));
+    CHECK_EQ_INT(removed.getRightTextLeft(), plain.getRightTextLeft());
+}
+
 TEST(test_row_that_loses_its_icon_shows_the_label_at_the_left_edge) {
     if (!Icons_isLoaded()) {
         printf("    SKIP no icons at %s\n", RES_PATH);
@@ -388,6 +444,8 @@ int main() {
     RUN(test_removed_icon_of_a_row_tells_the_change_of_the_row);
     RUN(test_new_select_text_of_a_row_tells_the_change_of_the_row);
     RUN(test_same_select_text_of_a_row_tells_no_change);
+    RUN(test_new_badge_of_a_row_tells_the_change_of_the_row);
+    RUN(test_badge_shows_before_the_secondary_text);
     RUN(test_row_that_loses_its_icon_shows_the_label_at_the_left_edge);
     RUN(test_row_with_an_icon_shows_it_before_the_label);
     Icons_quit();

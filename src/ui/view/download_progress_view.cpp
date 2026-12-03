@@ -66,13 +66,17 @@ void DownloadProgressView::setSelected(bool selected) {
 }
 
 void DownloadProgressView::layout(UiLayoutContext& context) {
+    TTF_Font* font   = Fonts_getSmall();
     const UiSize max = context.getMaxSize();
     const int barW   = SCALE1(50);
-    const int barH   = SCALE1(4);
     const int gap    = SCALE1(6);
-    const int textH  = TTF_FontHeight(Fonts_getSmall());
-    const int h      = std::max(barH, textH);
-    context.setSize(UiSize{max.w, h});
-    context.layoutChild(track, SDL_Rect{0, (h - barH) / 2, barW, barH});
+    const int textH  = TTF_FontHeight(font);
+    // The text is mostly figures, thus the track centers on the digit height. It keeps the
+    // thickness of the x-height, as each mark beside text does.
+    const int barH   = Fonts_getMetric(font, FONT_METRIC_X_HEIGHT);
+    const int digitH = Fonts_getMetric(font, FONT_METRIC_DIGIT_HEIGHT);
+    const int barY   = Fonts_getMetric(font, FONT_METRIC_ASCENT) - digitH + (digitH - barH) / 2;
+    context.setSize(UiSize{max.w, textH});
+    context.layoutChild(track, SDL_Rect{0, barY, barW, barH});
     context.layoutChild(infoText, SDL_Rect{barW + gap, 0, std::max(0, max.w - barW - gap), textH});
 }

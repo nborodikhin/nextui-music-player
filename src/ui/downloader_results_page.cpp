@@ -45,7 +45,7 @@ protected:
             .id         = id,
             .label      = result.title,
             .onSelect   = [this, id] { onDownload(static_cast<int>(id)); },
-            .icon       = queued ? ICON_DOWNLOAD : ICON_NONE,
+            .badge      = queued ? ICON_DOWNLOAD : ICON_NONE,
             .selectText = queued ? "QUEUED" : nullptr,
         };
         if (result.duration_sec > 0) {
