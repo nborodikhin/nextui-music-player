@@ -643,6 +643,16 @@ DownloaderQueueItem* Downloader_queueGet(int* count) {
     return download_queue;
 }
 
+int Downloader_queueCopy(DownloaderQueueItem* items, int capacity) {
+    if (!items || capacity <= 0) return 0;
+
+    pthread_mutex_lock(&queue_mutex);
+    const int count = queue_count < capacity ? queue_count : capacity;
+    memcpy(items, download_queue, (size_t)count * sizeof(DownloaderQueueItem));
+    pthread_mutex_unlock(&queue_mutex);
+    return count;
+}
+
 bool Downloader_isInQueue(const char* video_id) {
     if (!video_id) return false;
 

@@ -38,7 +38,7 @@ void ListRowView::setSelected(bool newSelected) {
 
 void ListRowView::setLeftIcon(IconId id) {
     icon.setIcon(id);
-    hasIcon = true;
+    hasIcon = id != ICON_NONE;
     dirty   = true;
 }
 

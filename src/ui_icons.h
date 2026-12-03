@@ -12,6 +12,8 @@ extern "C" {
 
 // The icons of the app
 typedef enum {
+    // No icon. Icons_getIcon() returns NULL for it.
+    ICON_NONE = -1,
     ICON_FOLDER,
     ICON_PLAY_ALL,
     // A file of a format with no icon of its own

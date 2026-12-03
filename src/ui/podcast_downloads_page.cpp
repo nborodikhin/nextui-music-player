@@ -13,9 +13,8 @@
 #include "ui/view/empty_state_view.hpp"
 #include "ui/view/list_adapter.hpp"
 #include "ui/view/list_screen_view.hpp"
-#include "ui/view/progress_bar_view.hpp"
+#include "ui/view/download_progress_view.hpp"
 #include "ui/view/rich_list_row_view.hpp"
-#include "ui/view/text_view.hpp"
 #include "ui_fonts.h"
 #include "ui_theme.h"
 
@@ -33,81 +32,17 @@ constexpr const char* kLeftHints[]       = {"START", "CONTROLS", nullptr};
 constexpr const char* kRightHints[]      = {"X", "REMOVE", "B", "BACK", nullptr};
 constexpr const char* kEmptyRightHints[] = {"B", "BACK", nullptr};
 
-void formatSpeed(char* buf, size_t size, int bytesPerSec) {
-    if (bytesPerSec <= 0) {
-        std::snprintf(buf, size, "0 B/s");
-    } else if (bytesPerSec < 1024) {
-        std::snprintf(buf, size, "%d B/s", bytesPerSec);
-    } else if (bytesPerSec < 1024 * 1024) {
-        std::snprintf(buf, size, "%.1f KB/s", bytesPerSec / 1024.0);
-    } else {
-        std::snprintf(buf, size, "%.1f MB/s", bytesPerSec / (1024.0 * 1024.0));
-    }
-}
-
-void formatEta(char* buf, size_t size, int seconds) {
-    if (seconds <= 0) {
-        buf[0] = '\0';
-    } else if (seconds < 60) {
-        std::snprintf(buf, size, "%ds", seconds);
-    } else if (seconds < 3600) {
-        std::snprintf(buf, size, "%dm%ds", seconds / 60, seconds % 60);
-    } else {
-        std::snprintf(buf, size, "%dh%dm", seconds / 3600, (seconds % 3600) / 60);
-    }
-}
-
-/** Inline progress bar and speed/ETA text for an active download row. */
-class DownloadSubtitleView final : public UiView {
-public:
-    DownloadSubtitleView() : infoText(Fonts_getSmall(), true) {
-        infoText.setColor(Theme_getColor(THEME_ROLE_SECONDARY, false));
-    }
-
-    void update(int percent, const std::string& info, bool selected) {
-        track.setPercent(percent);
-        track.setSelected(selected);
-        infoText.setText(info);
-        infoText.setColor(Theme_getColor(THEME_ROLE_SECONDARY, selected));
-    }
-
-    void layout(UiLayoutContext& context) override {
-        const UiSize max = context.getMaxSize();
-        const int barW   = SCALE1(50);
-        const int barH   = SCALE1(4);
-        const int gap    = SCALE1(6);
-        const int textH  = TTF_FontHeight(Fonts_getSmall());
-        const int h      = std::max(barH, textH);
-        context.setSize(UiSize{max.w, h});
-        context.layoutChild(track, SDL_Rect{0, (h - barH) / 2, barW, barH});
-        context.layoutChild(infoText, SDL_Rect{barW + gap, 0, std::max(0, max.w - barW - gap), textH});
-    }
-
-private:
-    ProgressTrackView track;
-    TextView infoText;
-};
-
 void updateDownloadRow(RichListRowView& row, const PodcastDownloadItem& item,
                        const PodcastDownloadProgress* progress, bool selected) {
     row.setTitle(item.episode_title);
     if (item.status == PODCAST_DOWNLOAD_DOWNLOADING) {
-        char speed[32];
-        char eta[32];
-        char info[96];
-        formatSpeed(speed, sizeof(speed), progress->speed_bps);
-        formatEta(eta, sizeof(eta), progress->eta_sec);
-        if (eta[0]) {
-            std::snprintf(info, sizeof(info), "%d%%  %s  ETA %s", item.progress_percent, speed, eta);
-        } else {
-            std::snprintf(info, sizeof(info), "%d%%  %s", item.progress_percent, speed);
+        auto progressView = std::static_pointer_cast<DownloadProgressView>(row.getSubtitleView());
+        if (!progressView) {
+            progressView = std::make_shared<DownloadProgressView>();
+            row.setSubtitleView(progressView);
         }
-        auto sub = std::static_pointer_cast<DownloadSubtitleView>(row.getSubtitleView());
-        if (!sub) {
-            sub = std::make_shared<DownloadSubtitleView>();
-            row.setSubtitleView(sub);
-        }
-        sub->update(item.progress_percent, info, selected);
+        progressView->setProgress(item.progress_percent, progress->speed_bps, progress->eta_sec);
+        progressView->setSelected(selected);
         return;
     }
 

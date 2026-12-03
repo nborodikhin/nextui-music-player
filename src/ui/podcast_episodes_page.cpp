@@ -291,8 +291,10 @@ public:
             const int playedGap = SCALE1(6);
             const int barAvail  = std::max(0, max.w - x - (showPlayed ? playedGap + playedW : 0));
             const int barW      = std::min(SCALE1(50), barAvail);
-            const int barH      = SCALE1(4);
-            context.layoutChild(track, SDL_Rect{x, (smallH - barH) / 2, barW, barH});
+            // The track is beside words, thus it sits on the x-height and takes its thickness
+            const int barH      = Fonts_getMetric(Fonts_getSmall(), FONT_METRIC_X_HEIGHT);
+            const int barY      = Fonts_getMetric(Fonts_getSmall(), FONT_METRIC_ASCENT) - barH;
+            context.layoutChild(track, SDL_Rect{x, barY, barW, barH});
             x += barW;
             if (showPlayed && max.w - x > playedGap) {
                 x += playedGap;

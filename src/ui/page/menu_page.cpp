@@ -1,34 +1,103 @@
 #include "ui/page/menu_page.hpp"
 
 #include <algorithm>
-#include <optional>
+#include <cstring>
 #include <utility>
 
+#include "ui/view/icon_view.hpp"
 #include "ui/view/list_row_view.hpp"
 #include "ui/view/text_view.hpp"
+#include "ui/view/ui_layout_context.hpp"
 #include "ui_fonts.h"
 #include "ui_theme.h"
 
+// The NextUI headers declare C functions and have no guard of their own
+extern "C" {
+#include "defines.h"
+#include "api.h"
+}
+
+/** The secondary text of a menu row, and a badge before it */
+class MenuSecondaryView final : public UiView {
+public:
+    MenuSecondaryView() : text(Fonts_getTiny(), false) {
+        const SDL_Color color = Theme_getColor(THEME_ROLE_PRIMARY, false);
+        text.setColor(color);
+        badge.setColor(color);
+    }
+
+    /** Returns: true when the text changed */
+    bool setText(const std::string& newText) {
+        shownText = newText;
+        return text.setText(newText);
+    }
+
+    /** Pass ICON_NONE in `id` to show no badge. Returns: true when the badge changed */
+    bool setBadge(IconId id) {
+        if (id == badgeId) return false;
+        badgeId = id;
+        badge.setIcon(id);
+        return true;
+    }
+
+    bool isEmpty() const { return badgeId == ICON_NONE && shownText.empty(); }
+
+    void layout(UiLayoutContext& context) override {
+        TTF_Font* font     = Fonts_getTiny();
+        const int textH    = shownText.empty() ? 0 : TTF_FontHeight(font);
+        const int textW    = shownText.empty() ? 0
+                                               : context.createMeasuringContext()
+                                                     .layoutChild(text, SDL_Rect{0, 0, context.getMaxSize().w, textH})
+                                                     .getSize()
+                                                     .w;
+        const int iconSize = badgeId == ICON_NONE ? 0 : SCALE1(14);
+        if (textW == 0) {
+            context.setSize(UiSize{iconSize, iconSize});
+            if (iconSize > 0) context.layoutChild(badge, SDL_Rect{0, 0, iconSize, iconSize});
+            return;
+        }
+        const int gap = iconSize > 0 ? SCALE1(4) : 0;
+        // The badge centers on the figures of the text beside it
+        const int digitH = Fonts_getMetric(font, FONT_METRIC_DIGIT_HEIGHT);
+        const int iconY  = Fonts_getMetric(font, FONT_METRIC_ASCENT) - (digitH + iconSize) / 2;
+        // The space above and below the text is the same, thus the text keeps its line when a badge shows
+        const int margin = iconSize > 0 ? std::max({0, -iconY, iconY + iconSize - textH}) : 0;
+        context.setSize(UiSize{iconSize + gap + textW, textH + margin * 2});
+        if (iconSize > 0) context.layoutChild(badge, SDL_Rect{0, margin + iconY, iconSize, iconSize});
+        context.layoutChild(text, SDL_Rect{iconSize + gap, margin, textW, textH});
+    }
+
+private:
+    TextView text;
+    IconView badge{ICON_DOWNLOAD};
+    IconId badgeId = ICON_NONE;
+    std::string shownText;
+};
+
 /**
- * The row of a menu: the label, and at its right the value or the secondary text. The value of
- * the selected row is between "<" and ">".
+ * The row of a menu: the label, and at its right the value, or the badge and the secondary text.
+ * The value of the selected row is between "<" and ">".
  */
 class MenuRowView final : public ListRowView {
 public:
-    /** Shows `row`. Returns: true when a text changed */
+    /** Shows `row`. Returns: true when a text, an icon or the A text changed */
     bool show(const MenuRow& row) {
         bool changed = setText(row.label);
-        if (row.icon && row.icon != icon) {
-            setLeftIcon(*row.icon);
+        if (row.icon != icon) {
+            setLeftIcon(row.icon);
             icon    = row.icon;
             changed = true;
         }
-        changed      = setRightText(secondaryView, row.secondaryText, Fonts_getTiny()) || changed;
-        secondary    = row.secondaryText;
+        changed      = secondaryView->setText(row.secondaryText) || changed;
+        changed      = secondaryView->setBadge(row.badge) || changed;
         changed      = (value != row.value) || changed;
         value        = row.value;
         showValue();
-        return changed;
+        // The page shows the A text in its hints
+        const bool sameSelectText = selectText == row.selectText ||
+                                    (selectText && row.selectText && std::strcmp(selectText, row.selectText) == 0);
+        selectText = row.selectText;
+        return changed || !sameSelectText;
     }
 
     void setSelected(bool selected) override {
@@ -53,7 +122,7 @@ private:
         setRightText(valueView, shown, Fonts_getLarge());
         if (!value.empty()) {
             setRightView(valueView);
-        } else if (!secondary.empty()) {
+        } else if (!secondaryView->isEmpty()) {
             setRightView(secondaryView);
         } else {
             setRightView(nullptr);
@@ -61,10 +130,10 @@ private:
     }
 
     std::string value;
-    std::string secondary;
-    std::optional<IconId> icon;
+    IconId icon            = ICON_NONE;
+    const char* selectText = nullptr;
     std::shared_ptr<TextView> valueView;
-    std::shared_ptr<TextView> secondaryView;
+    std::shared_ptr<MenuSecondaryView> secondaryView = std::make_shared<MenuSecondaryView>();
 };
 
 void MenuAdapter::reload() {

@@ -145,6 +145,9 @@ int Downloader_queueRemoveById(const char* video_id);
 int Downloader_queueClear(void);
 int Downloader_queueCount(void);
 DownloaderQueueItem* Downloader_queueGet(int* count);
+// Copies the queue under its lock into `items`, which holds `capacity` items.
+// Returns: the count of items copied
+int Downloader_queueCopy(DownloaderQueueItem* items, int capacity);
 
 // Check if a title is already in the download directory.
 bool Downloader_isInQueue(const char* video_id);
