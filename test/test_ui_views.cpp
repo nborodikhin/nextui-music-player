@@ -2374,7 +2374,7 @@ TEST(test_multiline_long_word_breaks_at_a_character) {
 TEST(test_multiline_spans_share_a_line) {
     Fixture f;
     MultilineTextView view(testFont);
-    view.setText(SpannedText().add("ab ").add("cd", THEME_ROLE_SECONDARY));
+    view.setText(SpannedText().add("ab ").add("cd", {.role = THEME_ROLE_SECONDARY}));
     f.frame(view, SDL_Rect{0, 0, 200, kScreenH});
     int firstWidth = 0;
     TTF_SizeUTF8(testFont, "ab ", &firstWidth, nullptr);
@@ -2392,6 +2392,54 @@ TEST(test_multiline_same_text_is_not_dirty) {
     CHECK(!view.setText("text"));
     CHECK(!view.setText(SpannedText().add("text")));
     CHECK(!view.isDirty());
+}
+
+TEST(test_multiline_span_font_size_changes_line_height) {
+    Fixture f;
+    MultilineTextView view(Fonts_getSmall());
+    const SpannedText spanned = SpannedText().addLine("small", {.size = -1}).br().add("large", {.size = 1});
+    CHECK(SpannedText().addLine("a").br() == SpannedText().add("a\n").add("\n"));
+    CHECK(SpannedText().addLine() == SpannedText().br());
+    view.setText(spanned);
+    f.frame(view, SDL_Rect{0, 0, 200, kScreenH});
+    const int tinyH   = Fonts_getMetric(Fonts_getTiny(), FONT_METRIC_LINE_HEIGHT);
+    const int smallH  = Fonts_getMetric(Fonts_getSmall(), FONT_METRIC_LINE_HEIGHT);
+    const int mediumH = Fonts_getMetric(Fonts_getMedium(), FONT_METRIC_LINE_HEIGHT);
+    CHECK_EQ_INT(view.getSize().h, tinyH + smallH + mediumH);
+    CHECK(f.surfaceHasPixels(SDL_Rect{0, 0, 200, tinyH}));
+    CHECK(!f.surfaceHasPixels(SDL_Rect{0, tinyH, 200, smallH}));
+    CHECK(f.surfaceHasPixels(SDL_Rect{0, tinyH + smallH, 200, mediumH}));
+}
+
+TEST(test_multiline_mixed_font_sizes_share_a_line) {
+    Fixture f;
+    MultilineTextView view(Fonts_getSmall());
+    view.setText(SpannedText().add("Big ", {.size = 2}).add("tiny", {.size = -1}));
+    f.frame(view, SDL_Rect{0, 0, 300, kScreenH});
+    int firstWidth = 0;
+    TTF_SizeUTF8(Fonts_getLarge(), "Big ", &firstWidth, nullptr);
+    const int largeH = Fonts_getMetric(Fonts_getLarge(), FONT_METRIC_LINE_HEIGHT);
+    CHECK_EQ_INT(view.getSize().h, largeH);
+    CHECK(f.surfaceHasPixels(SDL_Rect{firstWidth, 0, 200 - firstWidth, largeH}));
+}
+
+TEST(test_multiline_style_change_makes_the_view_dirty) {
+    Fixture f;
+    MultilineTextView view(Fonts_getSmall());
+    const SpannedText base = SpannedText().add("text");
+    CHECK(view.setText(base));
+    f.frame(view, kRow);
+    CHECK(!view.isDirty());
+
+    const SpannedText smaller = SpannedText().add("text", {.size = -1});
+    CHECK(view.setText(smaller));
+    CHECK(view.isDirty());
+    f.frame(view, kRow);
+    CHECK(!view.isDirty());
+
+    CHECK(!view.setText(smaller));
+    CHECK(view.setText(SpannedText().add("text", {.role = THEME_ROLE_SECONDARY, .size = -1})));
+    CHECK(view.isDirty());
 }
 
 TEST(test_multiline_fixed_line_height_sets_the_height) {
@@ -3069,6 +3117,9 @@ int main() {
     RUN(test_multiline_long_word_breaks_at_a_character);
     RUN(test_multiline_spans_share_a_line);
     RUN(test_multiline_same_text_is_not_dirty);
+    RUN(test_multiline_span_font_size_changes_line_height);
+    RUN(test_multiline_mixed_font_sizes_share_a_line);
+    RUN(test_multiline_style_change_makes_the_view_dirty);
     RUN(test_multiline_fixed_line_height_sets_the_height);
     RUN(test_multiline_max_lines_shows_the_first_lines);
     RUN(test_multiline_cut_shows_the_lines_that_fit);

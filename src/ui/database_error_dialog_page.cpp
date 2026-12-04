@@ -40,7 +40,7 @@ SpannedText getOpenFailureMessage() {
     if (!logs || !logs[0]) return message.add("See the log of the app for the cause.");
 
     return message.add("See the log file for the cause:\n")
-        .add(getSdcardRelativePath(logs) + "/music-player.txt", THEME_ROLE_SECONDARY);
+        .add(getSdcardRelativePath(logs) + "/music-player.txt", {.role = THEME_ROLE_SECONDARY});
 }
 
 SpannedText getNewerSchemaMessage(const DbInitFailure& failure) {
@@ -51,11 +51,15 @@ SpannedText getNewerSchemaMessage(const DbInitFailure& failure) {
                 "delete resets the settings and history.\n\n");
     char path[MAX_PATH];
     int length = userdata_snpath("music-player.db", path, sizeof(path));
-    if (length < 0 || (size_t)length >= sizeof(path)) return message.add("music-player.db", THEME_ROLE_SECONDARY);
+    if (length < 0 || (size_t)length >= sizeof(path)) {
+        return message.add("music-player.db", {.role = THEME_ROLE_SECONDARY});
+    }
     std::string shown(sizeof(path) + sizeof("<SDCARD>"), '\0');
-    if (!get_card_display_path(path, shown.data(), shown.size())) return message.add(path, THEME_ROLE_SECONDARY);
+    if (!get_card_display_path(path, shown.data(), shown.size())) {
+        return message.add(path, {.role = THEME_ROLE_SECONDARY});
+    }
     shown.resize(strlen(shown.c_str()));
-    return message.add(shown, THEME_ROLE_SECONDARY);
+    return message.add(shown, {.role = THEME_ROLE_SECONDARY});
 }
 
 /** Returns true for a direction of the D-pad or of the analog stick, which scrolls the text. */

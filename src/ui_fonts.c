@@ -131,6 +131,25 @@ TTF_Font* Fonts_getMedium(void) { return app_font.medium; }
 TTF_Font* Fonts_getSmall(void) { return app_font.small; }
 TTF_Font* Fonts_getTiny(void) { return app_font.tiny; }
 
+TTF_Font* Fonts_getStepped(TTF_Font* base, int steps) {
+    if (!base) return NULL;
+    TTF_Font* scale[4] = {
+        app_font.tiny,
+        app_font.small,
+        app_font.medium,
+        app_font.large,
+    };
+    for (int i = 0; i < 4; i++) {
+        if (scale[i] && scale[i] == base) {
+            int target = i + steps;
+            if (target < 0) target = 0;
+            if (target > 3) target = 3;
+            return scale[target] ? scale[target] : base;
+        }
+    }
+    return base;
+}
+
 TTF_Font* Fonts_open(int pixels) {
     if (pixels < 1) pixels = 1;
     return open_styled(pixels);

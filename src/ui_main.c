@@ -132,14 +132,6 @@ static const ControlHelp radio_browse_controls[] = {
     {NULL, NULL}
 };
 
-// Radio manual help controls (B shown in footer)
-static const ControlHelp radio_help_controls[] = {
-    {"Up/Down", "Scroll"},
-    {"B", "Back"},
-    {"Start (hold)", "Exit App"},
-    {NULL, NULL}
-};
-
 // Podcast menu controls (shows subscribed podcasts)
 static const ControlHelp podcast_menu_controls[] = {
     {"Up/Down", "Navigate"},
@@ -312,10 +304,6 @@ const ControlHelp* get_controls_help(HelpId help_id, const char** title) {
         case HELP_RADIO_BROWSE:
             controls = radio_browse_controls;
             page_title = "Browse Stations";
-            break;
-        case HELP_RADIO_HELP:
-            controls = radio_help_controls;
-            page_title = "Radio Help";
             break;
         case HELP_PODCAST_MENU:
             controls = podcast_menu_controls;
