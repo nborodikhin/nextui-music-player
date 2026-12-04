@@ -309,11 +309,21 @@ $(SQLITE_OBJ): $(SQLITE_DIR)/sqlite3.c | $(BIN)
 
 DB_INC = -I$(SQLITE_DIR) $(INC) -I../NextUI/workspace/all/common -I../NextUI/workspace/desktop/platform \
          -I../NextUI/workspace/desktop/libmsettings -DPLATFORM='"desktop"' -DUSE_SDL2
-TEST_TEMP_DIR ?= $(abspath ../.codex_tmp/tests/data)
+TEST_TEMP_DIR ?= $(abspath ../.test_tmp/data)
+
+# A test that compiles TEST_TEMP_DIR builds again after a change of the value. The stamp holds the
+# value and changes only when the value changes.
+TEST_TEMP_DIR_STAMP = $(BIN)/.test-temp-dir
+
+.PHONY: FORCE
+FORCE:
+
+$(TEST_TEMP_DIR_STAMP): FORCE | $(BIN)
+	@if [ "$$(cat $@ 2>/dev/null)" != '$(TEST_TEMP_DIR)' ]; then printf '%s\n' '$(TEST_TEMP_DIR)' > $@; fi
 
 $(BIN)/test_db: test_db.c $(SRC)/db.c $(SRC)/db.h $(SRC)/db_schema.c $(SRC)/db_schema.h \
                 $(SRC)/db_statement.c $(SRC)/db_statement.h error_stub.c error_stub.h \
-                $(SRC)/file_utils.c $(SRC)/file_utils.h test.h $(SQLITE_OBJ) | $(BIN)
+                $(SRC)/file_utils.c $(SRC)/file_utils.h test.h $(SQLITE_OBJ) $(TEST_TEMP_DIR_STAMP) | $(BIN)
 	mkdir -p "$(TEST_TEMP_DIR)"
 	$(CC) $(CFLAGS) $(DB_INC) \
 	  -DFILE_UTILS_USERDATA_DIR='"$(TEST_TEMP_DIR)/db-userdata"' \
@@ -326,7 +336,7 @@ $(BIN)/test_db: test_db.c $(SRC)/db.c $(SRC)/db.h $(SRC)/db_schema.c $(SRC)/db_s
 $(BIN)/test_settings: test_settings.c $(SRC)/settings.c $(SRC)/settings.h \
                       $(SRC)/db.c $(SRC)/db.h $(SRC)/db_schema.c $(SRC)/db_schema.h \
                       $(SRC)/db_statement.c $(SRC)/db_statement.h error_stub.c error_stub.h \
-                      $(SRC)/file_utils.c $(SRC)/file_utils.h test.h $(SQLITE_OBJ) | $(BIN)
+                      $(SRC)/file_utils.c $(SRC)/file_utils.h test.h $(SQLITE_OBJ) $(TEST_TEMP_DIR_STAMP) | $(BIN)
 	mkdir -p "$(TEST_TEMP_DIR)"
 	$(CC) $(CFLAGS) $(DB_INC) \
 	  -DFILE_UTILS_USERDATA_DIR='"$(TEST_TEMP_DIR)/settings-userdata"' \
@@ -346,7 +356,7 @@ $(BIN)/test_playlist_m3u: test_playlist_m3u.c $(SRC)/playlist_m3u.c \
                           $(SRC)/db_schema.c $(SRC)/db_schema.h \
                           $(SRC)/db_statement.c $(SRC)/db_statement.h error_stub.c error_stub.h \
                           $(SRC)/file_utils.c $(SRC)/file_utils.h \
-                          $(SRC)/utf8.c $(SRC)/utf8.h test.h $(SQLITE_OBJ) | $(BIN)
+                          $(SRC)/utf8.c $(SRC)/utf8.h test.h $(SQLITE_OBJ) $(TEST_TEMP_DIR_STAMP) | $(BIN)
 	mkdir -p "$(TEST_TEMP_DIR)"
 	$(CC) $(CFLAGS) $(DB_INC) \
 	  -DMUSIC_PATH='"$(M3U_TEST_MUSIC)"' \
@@ -385,7 +395,7 @@ $(BIN)/test_resume: test_resume.c $(SRC)/resume.c $(SRC)/resume.h \
                      $(SRC)/db.h $(SRC)/db_schema.c $(SRC)/db_schema.h \
                      $(SRC)/db_statement.c $(SRC)/db_statement.h error_stub.c error_stub.h \
                      $(SRC)/file_utils.c $(SRC)/file_utils.h \
-                     $(SRC)/utf8.c $(SRC)/utf8.h test.h $(SQLITE_OBJ) | $(BIN)
+                     $(SRC)/utf8.c $(SRC)/utf8.h test.h $(SQLITE_OBJ) $(TEST_TEMP_DIR_STAMP) | $(BIN)
 	mkdir -p "$(TEST_TEMP_DIR)"
 	$(CC) $(CFLAGS) $(DB_INC) \
 	  -DMUSIC_PATH='"$(RESUME_TEST_MUSIC)"' \
@@ -406,7 +416,7 @@ $(BIN)/test_filedb: test_filedb.c $(SRC)/filedb.c $(SRC)/filedb.h \
                      $(SRC)/browser.c $(SRC)/browser.h \
                      $(SRC)/db.c $(SRC)/db.h $(SRC)/db_schema.c $(SRC)/db_schema.h \
                      $(SRC)/db_statement.c $(SRC)/db_statement.h error_stub.c error_stub.h \
-                     $(SRC)/file_utils.c $(SRC)/file_utils.h test.h $(SQLITE_OBJ) | $(BIN)
+                     $(SRC)/file_utils.c $(SRC)/file_utils.h test.h $(SQLITE_OBJ) $(TEST_TEMP_DIR_STAMP) | $(BIN)
 	mkdir -p "$(TEST_TEMP_DIR)"
 	$(CC) $(CFLAGS) $(DB_INC) \
 	  -DFILE_UTILS_USERDATA_DIR='"$(TEST_TEMP_DIR)/filedb-userdata"' \
@@ -426,7 +436,7 @@ $(BIN)/test_playlist: test_playlist.c $(SRC)/playlist.c $(SRC)/playlist.h \
                        $(SRC)/browser.c $(SRC)/browser.h \
                        $(SRC)/db.c $(SRC)/db.h $(SRC)/db_schema.c $(SRC)/db_schema.h \
                        $(SRC)/db_statement.c $(SRC)/db_statement.h error_stub.c error_stub.h \
-                       $(SRC)/file_utils.c $(SRC)/file_utils.h test.h $(SQLITE_OBJ) | $(BIN)
+                       $(SRC)/file_utils.c $(SRC)/file_utils.h test.h $(SQLITE_OBJ) $(TEST_TEMP_DIR_STAMP) | $(BIN)
 	mkdir -p "$(TEST_TEMP_DIR)"
 	$(CC) $(CFLAGS) $(DB_INC) \
 	  -DFILE_UTILS_USERDATA_DIR='"$(TEST_TEMP_DIR)/queue-userdata"' \
@@ -534,7 +544,7 @@ $(BIN)/test_menu_page: test_menu_page.cpp $(SRC)/ui/page/menu_page.hpp $(SRC)/ui
 	        $(DESKTOP_OBJ)/include/*/*.o $(DESKTOP_OBJ)/ext/*/*/*.o \
 	      | grep -v -e musicplayer.o -e ui_layers.o) $(DESKTOP_BUILD)/version_string.o $(DESKTOP_LIBS)
 
-$(BIN)/test_file_utils: test_file_utils.c $(SRC)/file_utils.c $(SRC)/file_utils.h test.h | $(BIN)
+$(BIN)/test_file_utils: test_file_utils.c $(SRC)/file_utils.c $(SRC)/file_utils.h test.h $(TEST_TEMP_DIR_STAMP) | $(BIN)
 	mkdir -p "$(TEST_TEMP_DIR)"
 	$(CC) $(CFLAGS) $(INC) \
 	  -DFILE_UTILS_USERDATA_DIR='"$(TEST_TEMP_DIR)/file-utils-userdata"' \
@@ -544,6 +554,7 @@ $(BIN)/test_file_utils: test_file_utils.c $(SRC)/file_utils.c $(SRC)/file_utils.
 	  -o $@ test_file_utils.c $(SRC)/file_utils.c -lzip
 
 run: check $(TESTS)
+	mkdir -p "$(TEST_TEMP_DIR)"
 	@fail=0; for t in $(TESTS); do echo "== $$t =="; ./$$t || fail=1; echo; done; \
 	 if [ $$fail -ne 0 ]; then echo "TESTS FAILED"; exit 1; else echo "ALL TESTS PASSED"; fi
 
@@ -555,7 +566,7 @@ $(BIN)/test_version: test_version.c $(SRC)/version.c $(SRC)/version.h \
 	$(CC) $(CFLAGS) $(INC) -o $@ test_version.c $(SRC)/version.c $(SRC)/include/parson/parson.c
 
 $(BIN)/test_selfupdate_install: test_selfupdate_install.c $(SRC)/selfupdate_install.c \
-                                $(SRC)/selfupdate.h $(SRC)/file_utils.c $(SRC)/file_utils.h test.h | $(BIN)
+                                $(SRC)/selfupdate.h $(SRC)/file_utils.c $(SRC)/file_utils.h test.h $(TEST_TEMP_DIR_STAMP) | $(BIN)
 	mkdir -p "$(TEST_TEMP_DIR)"
 	$(CC) $(CFLAGS) $(INC) \
 	  -DFILE_UTILS_USERDATA_DIR='"$(TEST_TEMP_DIR)/selfupdate-install-userdata"' \
