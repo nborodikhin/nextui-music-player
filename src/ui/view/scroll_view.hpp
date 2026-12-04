@@ -37,6 +37,7 @@ public:
     bool canScrollUp() const override { return offset > 0; }
     bool canScrollDown() const override { return offset < getMaxOffset(); }
     int getShownBottom() const override { return viewportHeight; }
+    ScrollExtent getScrollExtent() const override;
 
     void layout(UiLayoutContext& context) override;
 

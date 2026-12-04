@@ -40,6 +40,9 @@ public:
     /** Returns the height of a line in pixels. */
     int getLineHeight() const;
 
+    /** Pass true in `centered` to put each line in the middle of the width. The default is the left edge. */
+    void setCentered(bool centered);
+
     /** Shows the first `count` lines only. Pass 0 to show each line. */
     void setMaxLines(int count);
 
@@ -72,11 +75,14 @@ private:
     Wrap wrapMode = Wrap::Words;
     SpannedText text;
     std::vector<Run> runs;
+    /** The width of each line, in pixels */
+    std::vector<int> lineWidths;
     int lineCount       = 0;
     int shownLineCount  = 0;
     int fixedLineHeight = 0;
     int maxLines        = 0;
     bool cutToSpace     = false;
+    bool centered       = false;
     int wrappedWidth    = -1;
     bool wrapStale   = true;
     bool dirty       = true;

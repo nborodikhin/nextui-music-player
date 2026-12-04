@@ -1,19 +1,14 @@
 #include "ui/database_error_dialog_page.hpp"
 
-#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <optional>
 #include <string>
 
 #include "file_utils.h"
 
 #include "ui/view/dialog_view.hpp"
 #include "ui/view/multiline_text_view.hpp"
-#include "ui/view/scroll_indicator_view.hpp"
-#include "ui/view/scroll_view.hpp"
-#include "ui/view/ui_layout.hpp"
 #include "ui_fonts.h"
 #include "ui_theme.h"
 
@@ -63,50 +58,22 @@ SpannedText getNewerSchemaMessage(const DbInitFailure& failure) {
     return message.add(shown, THEME_ROLE_SECONDARY);
 }
 
-/** Returns the button of a press, a release or a cancel, or nothing for another event. */
-std::optional<Button> getButton(const RawEvent& event) {
-    if (const auto* typedEvent = std::get_if<event::ButtonPressed>(&event.kind)) return typedEvent->button;
-    if (const auto* typedEvent = std::get_if<event::ButtonReleased>(&event.kind)) return typedEvent->button;
-    if (const auto* typedEvent = std::get_if<event::ButtonCancel>(&event.kind)) return typedEvent->button;
-    return std::nullopt;
-}
-
-bool isDpadButton(Button button) {
-    return button == Button::DpadUp || button == Button::DpadDown || button == Button::DpadLeft ||
-           button == Button::DpadRight;
-}
-
-/**
- * The message, as high as its text up to the room that the dialog gives. A text that is higher
- * scrolls, and keeps the room of the down indicator under the part that shows.
- */
-class MessageView : public UiLayout {
-public:
-    explicit MessageView(TTF_Font* font) : text(font) { scrollView.setContent(&text); }
-
-    void layout(UiLayoutContext& context) override {
-        const UiSize space        = context.getMaxSize();
-        UiLayoutContext measuring = context.createMeasuringContext();
-        const int textHeight      = measuring.layoutChild(text, SDL_Rect{0, 0, space.w, space.h}).getSize().h;
-        overflows                 = textHeight > space.h;
-        // A scrolled text shows whole lines, and moves by one line
-        const int lineHeight      = text.getLineHeight();
-        scrollView.setLineHeight(lineHeight);
-        const int shownHeight =
-            overflows ? std::max(0, space.h - reservedBottom) / lineHeight * lineHeight : textHeight;
-        scrollRect = context.layoutChild(scrollView, SDL_Rect{0, 0, space.w, shownHeight}).getScreenRect();
-        context.setSize(UiSize{space.w, overflows ? space.h : textHeight});
+/** Returns true for a direction of the D-pad or of the analog stick, which scrolls the text. */
+bool isDirection(Button button) {
+    switch (button) {
+        case Button::DpadUp:
+        case Button::DpadDown:
+        case Button::DpadLeft:
+        case Button::DpadRight:
+        case Button::AnalogUp:
+        case Button::AnalogDown:
+        case Button::AnalogLeft:
+        case Button::AnalogRight:
+            return true;
+        default:
+            return false;
     }
-
-    MultilineTextView text;
-    ScrollView scrollView;
-    /** True when the text is higher than the room, after the last layout */
-    bool overflows = false;
-    /** The rectangle of the part of the text that shows, on the screen, after the last layout */
-    SDL_Rect scrollRect = {0, 0, 0, 0};
-    /** The height of the down indicator, which the text keeps free while it scrolls */
-    int reservedBottom = 0;
-};
+}
 
 class DatabaseErrorDialogPageImpl final : public UiPageImpl<DatabaseErrorDialogPage> {
 public:
@@ -116,52 +83,33 @@ public:
           message(Fonts_getSmall()) {
         if (failure.kind == DB_INIT_FAILURE_NEWER_SCHEMA) {
             dialog.setTitle("Database version mismatch");
-            message.text.setText(getNewerSchemaMessage(failure));
+            message.setText(getNewerSchemaMessage(failure));
         } else {
             dialog.setTitle("Cannot open the database");
-            message.text.setText(getOpenFailureMessage());
+            message.setText(getOpenFailureMessage());
         }
         dialog.setContent(&message);
         dialog.setHint("Press any button to exit");
     }
 
-    std::span<const ButtonRequest> getButtonRequests() const override { return ScrollView::getButtonRequests(); }
+    std::span<const ButtonRequest> getButtonRequests() const override { return DialogView::getButtonRequests(); }
 
-    void layout(UiLayoutContext& context) override {
-        const SDL_Rect wholeScreen    = context.getMaxRect();
-        UiLayoutContext upMeasuring   = context.createMeasuringContext();
-        UiLayoutContext downMeasuring = context.createMeasuringContext();
-        const UiSize upSize           = upMeasuring.layoutChild(scrollUpView, wholeScreen).getSize();
-        const UiSize downSize         = downMeasuring.layoutChild(scrollDownView, wholeScreen).getSize();
-        message.reservedBottom        = downSize.h;
-        context.layoutChild(dialog, wholeScreen);
-
-        const SDL_Rect shown = message.scrollRect;
-        const int centerX    = shown.x + shown.w / 2;
-        context.layoutChild(scrollUpView, SDL_Rect{centerX - upSize.w / 2, shown.y - upSize.h, upSize.w, upSize.h});
-        context.layoutChild(scrollDownView,
-                            SDL_Rect{centerX - downSize.w / 2, shown.y + shown.h, downSize.w, downSize.h});
-        // The compositor reads the visibility after the layout
-        scrollUpView.setVisible(message.scrollView.canScrollUp());
-        scrollDownView.setVisible(message.scrollView.canScrollDown());
-    }
+    void layout(UiLayoutContext& context) override { context.layoutChild(dialog, context.getMaxRect()); }
 
     bool onRawEvent(const RawEvent& event) override {
-        // While the text scrolls, the D-pad goes on to the button events, which scroll it
-        const std::optional<Button> button = getButton(event);
-        if (message.overflows && button && isDpadButton(*button)) return false;
-        if (isButtonPressedEvent(event)) close();
+        // A direction scrolls the text, and each other button closes the dialog
+        if (const auto* typedEvent = std::get_if<event::ButtonPressed>(&event.kind)) {
+            if (!isDirection(typedEvent->button)) close();
+        }
         // A media key goes on to the earphone buttons of the global handler
         return isButtonEvent(event);
     }
 
-    bool onButtonEvent(const ButtonEvent& event) override { return message.scrollView.handleButton(event); }
+    bool onButtonEvent(const ButtonEvent& event) override { return dialog.handleButton(event); }
 
 private:
-    ScrollIndicatorView scrollUpView{ScrollIndicatorView::Direction::Up};
-    ScrollIndicatorView scrollDownView{ScrollIndicatorView::Direction::Down};
     DialogView dialog;
-    MessageView message;
+    MultilineTextView message;
 };
 
 }  // namespace

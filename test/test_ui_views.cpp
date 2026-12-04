@@ -26,6 +26,7 @@
 #include "ui/view/progress_bar_view.hpp"
 #include "ui/view/screen_view.hpp"
 #include "ui/view/scroll_view.hpp"
+#include "ui/view/scrollbar_view.hpp"
 #include "ui/view/status_group_view.hpp"
 #include "ui/view/text_view.hpp"
 #include "ui/view/title_text_view.hpp"
@@ -1677,10 +1678,12 @@ public:
     bool up         = false;
     bool down       = false;
     int shownBottom = 0;
+    ScrollExtent extent;
 
     bool canScrollUp() const override { return up; }
     bool canScrollDown() const override { return down; }
     int getShownBottom() const override { return shownBottom; }
+    ScrollExtent getScrollExtent() const override { return extent; }
     void layout(UiLayoutContext& context) override { context.setSize(context.getMaxSize()); }
 };
 
@@ -1797,6 +1800,157 @@ TEST(test_scroll_view_tells_where_it_can_scroll) {
     CHECK(scroll.canScrollUp());
     CHECK(!scroll.canScrollDown());
     CHECK_EQ_INT(scroll.getShownBottom(), 40);
+}
+
+bool extentEquals(const ScrollExtent& extent, int contentHeight, int offset, int shownHeight) {
+    return extent.contentHeight == contentHeight && extent.offset == offset && extent.shownHeight == shownHeight;
+}
+
+TEST(test_scroll_view_gives_the_extent_that_shows) {
+    Fixture f;
+    SizedView text(kTitleColor, UiSize{100, 100});
+    ScrollView scroll;
+    scroll.setContent(&text);
+    const SDL_Rect rect = {0, 0, 100, 40};
+    f.frame(scroll, rect);
+    CHECK(extentEquals(scroll.getScrollExtent(), 100, 0, 40));
+    scroll.scrollBy(25);
+    f.frame(scroll, rect);
+    CHECK(extentEquals(scroll.getScrollExtent(), 100, 25, 40));
+    scroll.scrollBy(100);
+    f.frame(scroll, rect);
+    CHECK(extentEquals(scroll.getScrollExtent(), 100, 60, 40));
+}
+
+// The part of a list that shows is its whole rows
+TEST(test_list_gives_the_extent_of_its_whole_rows) {
+    Fixture f;
+    TestAdapter adapter;
+    adapter.ids = {1, 2, 3, 4, 5, 6};
+    ListView list;
+    list.setAdapter(adapter);
+    list.setSelectedIndex(0);
+    f.frame(list, kList);
+    CHECK(extentEquals(list.getScrollExtent(), 60, 0, 30));
+    list.setSelectedIndex(3);
+    f.frame(list, kList);
+    CHECK(extentEquals(list.getScrollExtent(), 60, 10, 30));
+    list.setSelectedIndex(5);
+    f.frame(list, kList);
+    CHECK(extentEquals(list.getScrollExtent(), 60, 30, 30));
+}
+
+struct ThumbSpan {
+    int top    = -1;
+    int length = 0;
+};
+
+/** Returns the opaque color of `role` on the screen of `f`. */
+uint32_t getOpaqueColor(const Fixture& f, ThemeRole role) {
+    const SDL_Color color = Theme_getColor(role, false);
+    return SDL_MapRGBA(f.screen->format, color.r, color.g, color.b, 255);
+}
+
+/** Returns the rows of the column `x` of the screen in the secondary color, from the top. */
+ThumbSpan findThumb(const Fixture& f, int x, int height) {
+    const uint32_t color = getOpaqueColor(f, THEME_ROLE_SECONDARY);
+    ThumbSpan span;
+    for (int y = 0; y < height; y++) {
+        if (f.surfaceAt(x, y) != color) continue;
+        if (span.top < 0) span.top = y;
+        span.length++;
+    }
+    return span;
+}
+
+int getMinThumbLength() { return Fonts_getMetric(Fonts_getSmall(), FONT_METRIC_LINE_HEIGHT); }
+
+TEST(test_scrollbar_thumb_shows_the_part_that_shows) {
+    Fixture f(kBigW, kBigH);
+    TestScrolling target;
+    ScrollbarView scrollbar(target);
+    const int width     = ScrollbarView::getWidth();
+    const SDL_Rect rect = {0, 0, width, 300};
+    // The thumb is 300 * 300 / 1000 = 90 long, and moves along 300 - 90 = 210 pixels
+    CHECK(getMinThumbLength() < 90);
+    CHECK(getOpaqueColor(f, THEME_ROLE_SECONDARY) != getOpaqueColor(f, THEME_ROLE_PROGRESS_TRACK));
+    target.extent = ScrollExtent{.contentHeight = 1000, .offset = 0, .shownHeight = 300};
+    f.frame(scrollbar, rect);
+    CHECK(scrollbar.isVisible());
+    ThumbSpan thumb = findThumb(f, width - 1, 300);
+    CHECK_EQ_INT(thumb.top, 0);
+    CHECK_EQ_INT(thumb.length, 90);
+    CHECK_EQ_SZ(f.surfaceAt(width - 1, 299), getOpaqueColor(f, THEME_ROLE_PROGRESS_TRACK));
+    // The gap at the left of the track stays clear
+    CHECK(!f.surfaceHasPixels(SDL_Rect{0, 0, width - SCALE1(3), 300}));
+
+    target.extent.offset = 350;
+    f.frame(scrollbar, rect);
+    thumb = findThumb(f, width - 1, 300);
+    CHECK_EQ_INT(thumb.top, 105);
+    CHECK_EQ_INT(thumb.length, 90);
+
+    target.extent.offset = 700;
+    f.frame(scrollbar, rect);
+    thumb = findThumb(f, width - 1, 300);
+    CHECK_EQ_INT(thumb.top, 210);
+    CHECK_EQ_INT(thumb.length, 90);
+}
+
+TEST(test_scrollbar_thumb_is_no_shorter_than_a_line) {
+    Fixture f(kBigW, kBigH);
+    TestScrolling target;
+    ScrollbarView scrollbar(target);
+    const int width = ScrollbarView::getWidth();
+    target.extent   = ScrollExtent{.contentHeight = 100000, .offset = 99700, .shownHeight = 300};
+    f.frame(scrollbar, SDL_Rect{0, 0, width, 300});
+    const ThumbSpan thumb = findThumb(f, width - 1, 300);
+    CHECK_EQ_INT(thumb.length, getMinThumbLength());
+    CHECK_EQ_INT(thumb.top + thumb.length, 300);
+}
+
+TEST(test_scrollbar_thumb_fills_a_track_shorter_than_a_line) {
+    Fixture f(kBigW, kBigH);
+    TestScrolling target;
+    ScrollbarView scrollbar(target);
+    const int width  = ScrollbarView::getWidth();
+    const int height = getMinThumbLength() / 2;
+    target.extent    = ScrollExtent{.contentHeight = 1000, .offset = 500, .shownHeight = height};
+    f.frame(scrollbar, SDL_Rect{0, 0, width, height});
+    const ThumbSpan thumb = findThumb(f, width - 1, height);
+    CHECK_EQ_INT(thumb.top, 0);
+    CHECK_EQ_INT(thumb.length, height);
+}
+
+TEST(test_scrollbar_hides_when_the_content_fits) {
+    Fixture f(kBigW, kBigH);
+    TestScrolling target;
+    ScrollbarView scrollbar(target);
+    const SDL_Rect rect = {0, 0, ScrollbarView::getWidth(), 300};
+    target.extent       = ScrollExtent{.contentHeight = 300, .offset = 0, .shownHeight = 300};
+    f.frame(scrollbar, rect);
+    CHECK(!scrollbar.isVisible());
+    CHECK(!f.surfaceHasPixels(rect));
+
+    target.extent.contentHeight = 301;
+    f.frame(scrollbar, rect);
+    CHECK(scrollbar.isVisible());
+    CHECK(f.surfaceHasPixels(rect));
+}
+
+TEST(test_scrollbar_is_dirty_only_when_the_thumb_moves) {
+    Fixture f(kBigW, kBigH);
+    TestScrolling target;
+    ScrollbarView scrollbar(target);
+    const SDL_Rect rect = {0, 0, ScrollbarView::getWidth(), 300};
+    target.extent       = ScrollExtent{.contentHeight = 1000, .offset = 0, .shownHeight = 300};
+    f.frame(scrollbar, rect);
+    CHECK(!scrollbar.isDirty());
+    layoutOnly(f, scrollbar, rect);
+    CHECK(!scrollbar.isDirty());
+    target.extent.offset = 100;
+    layoutOnly(f, scrollbar, rect);
+    CHECK(scrollbar.isDirty());
 }
 
 TEST(test_list_screen_lays_out_the_list_inside_the_side_margins) {
@@ -1924,8 +2078,18 @@ TEST(test_controls_help_ignores_start_with_a_volume_button) {
     const ControlsHelpPage help(HELP_MAIN_MENU);
     CHECK(pressClosesDialog(help, {Button::Start}));
     CHECK(pressClosesDialog(help, {Button::A}));
+    CHECK(pressClosesDialog(help, {Button::B}));
     CHECK(!pressClosesDialog(help, {Button::Plus, Button::Start}));
     CHECK(!pressClosesDialog(help, {Button::Start, Button::Minus}));
+}
+
+// The D-pad and the analog stick scroll Controls Help, thus they do not close it
+TEST(test_controls_help_stays_open_on_a_direction) {
+    using input::Button;
+    const ControlsHelpPage help(HELP_MAIN_MENU);
+    for (Button button : {Button::DpadUp, Button::DpadDown, Button::DpadLeft, Button::DpadRight, Button::AnalogDown}) {
+        CHECK(!pressClosesDialog(help, {button}));
+    }
 }
 
 TEST(test_quit_dialog_ignores_start_with_a_volume_button) {
@@ -2019,13 +2183,17 @@ struct InputDriverTest {
 
 }  // namespace input
 
-// The database error dialog closes on each button of the pad
+// The database error dialog closes on each button of the pad outside the D-pad
 TEST(test_database_error_dialog_closes_on_a_pad_button) {
     using input::Button;
     const DatabaseErrorDialogPage dialog{DbInitFailure{}};
     for (Button button : {Button::A, Button::B, Button::X, Button::Y, Button::Start, Button::Select,
-                          Button::DpadUp, Button::L1, Button::R2, Button::Menu, Button::Minus}) {
+                          Button::L1, Button::R2, Button::Menu, Button::Minus}) {
         CHECK(pressClosesDialog(dialog, {button}));
+    }
+    for (Button button : {Button::DpadUp, Button::DpadDown, Button::DpadLeft, Button::DpadRight,
+                          Button::AnalogUp, Button::AnalogDown}) {
+        CHECK(!pressClosesDialog(dialog, {button}));
     }
 }
 
@@ -2061,6 +2229,37 @@ TEST(test_database_error_dialog_scrolls_a_long_text) {
     press(Button::DpadDown);
     CHECK(!stack.isDone());
     press(Button::A);
+    CHECK(stack.isDone());
+    stack.closeAll();
+}
+
+// DOWN does not close the database error dialog also when its text fits
+TEST(test_database_error_dialog_stays_open_on_down_with_a_text_that_fits) {
+    using input::Button;
+    Fixture f(kBigW, kBigH);
+    RecordingPlayback playback;
+    PageStack stack(playback);
+    stack.start(DatabaseErrorDialogPage{DbInitFailure{}}.createPageImpl(), f.compositor);
+    uint32_t now = 0;
+    auto frame   = [&] {
+        stack.tickInput();
+        stack.tickPages();
+        stack.layout(f.compositor);
+        stack.endFrame();
+        stack.beginPoll();
+        now += 16;
+        stack.startFrame(now);
+    };
+    auto press = [&](Button button) {
+        stack.getRawInput().onRawEvent({now, input::event::ButtonPressed{button}});
+        frame();
+        stack.getRawInput().onRawEvent({now, input::event::ButtonReleased{button}});
+        frame();
+    };
+    frame();
+    press(Button::DpadDown);
+    CHECK(!stack.isDone());
+    press(Button::L1);
     CHECK(stack.isDone());
     stack.closeAll();
 }
@@ -2247,6 +2446,144 @@ TEST(test_dialog_takes_the_height_of_its_content) {
     CHECK(message.getSize().h == getMultilineHeight(3));
 }
 
+
+namespace {
+
+constexpr int kDialogW = 600;
+
+/** Returns the width of the content of a dialog of `kDialogW`. */
+int getDialogContentWidth() { return kDialogW - 2 * SCALE1(15) - ScrollbarView::getWidth(); }
+
+int getDialogLineHeight() { return Fonts_getMetric(Fonts_getSmall(), FONT_METRIC_LINE_HEIGHT); }
+
+/** Returns a text of `count` short lines. */
+std::string makeLines(int count) {
+    std::string text;
+    for (int line = 0; line < count; line++) text += line ? "\nline" : "line";
+    return text;
+}
+
+input::ButtonEvent makePress(input::Button button) {
+    return input::ButtonEvent{.time = 0, .kind = input::event::ShortPress{button}};
+}
+
+/** Returns the child at `index` of the layout of the dialog: frame, title, content, scrollbar, hint. */
+const UiLayoutContext& getDialogChild(const UiLayoutContext& dialog, int index) {
+    return *std::next(dialog.getChildren().begin(), index);
+}
+
+}  // namespace
+
+TEST(test_dialog_text_that_fits_has_equal_margins_and_no_scrollbar) {
+    Fixture f(kBigW, kBigH);
+    DialogView dialog(kDialogW, DialogView::Alignment::Left, Fonts_getSmall(), Fonts_getSmall());
+    MultilineTextView message(Fonts_getSmall());
+    message.setText(makeLines(2));
+    dialog.setTitle("Title");
+    dialog.setHint("Hint");
+    dialog.setContent(&message);
+    f.frame(dialog, kWholeBig);
+    const UiLayoutContext& layout = layoutOnly(f, dialog, kWholeBig);
+    const SDL_Rect surface        = getDialogChild(layout, 0).getScreenRect();
+    const SDL_Rect content        = screenRectOf(layout, message);
+    CHECK_EQ_INT(content.w, getDialogContentWidth());
+    CHECK_EQ_INT(content.h, 2 * getDialogLineHeight());
+    // The margins at the left and at the right of the content are equal
+    const int left  = content.x - surface.x;
+    const int right = surface.x + surface.w - (content.x + content.w);
+    CHECK(std::abs(left - right) <= 1);
+    CHECK(!getDialogChild(layout, 3).getView()->isVisible());
+    CHECK_EQ_INT(getDialogChild(layout, 3).getScreenRect().h, content.h);
+}
+
+TEST(test_dialog_text_that_does_not_fit_scrolls_with_a_scrollbar) {
+    Fixture f(kBigW, kBigH);
+    DialogView dialog(kDialogW, DialogView::Alignment::Left, Fonts_getSmall(), Fonts_getSmall());
+    MultilineTextView message(Fonts_getSmall());
+    message.setText(makeLines(100));
+    dialog.setTitle("Title");
+    dialog.setHint("Hint");
+    dialog.setContent(&message);
+    f.frame(dialog, kWholeBig);
+    const UiLayoutContext& layout = layoutOnly(f, dialog, kWholeBig);
+    const SDL_Rect surface        = getDialogChild(layout, 0).getScreenRect();
+    const SDL_Rect shown          = getDialogChild(layout, 2).getScreenRect();
+    const SDL_Rect content        = screenRectOf(layout, message);
+    const int line                = getDialogLineHeight();
+    // The dialog fits inside the margins of the screen, and shows whole lines
+    CHECK(surface.y >= SCALE1(PADDING));
+    CHECK(surface.y + surface.h <= kBigH - SCALE1(PADDING));
+    CHECK(shown.h > 0);
+    CHECK_EQ_INT(shown.h % line, 0);
+    CHECK_EQ_INT(content.w, getDialogContentWidth());
+    CHECK_EQ_INT(content.x, surface.x + SCALE1(15));
+    CHECK_EQ_INT(content.y, shown.y);
+    const UiLayoutContext& scrollbar = getDialogChild(layout, 3);
+    CHECK(scrollbar.getView()->isVisible());
+    CHECK(rectEquals(scrollbar.getScreenRect(), SDL_Rect{content.x + content.w, shown.y,
+                                                          ScrollbarView::getWidth(), shown.h}));
+}
+
+TEST(test_dialog_scrolls_its_text_on_the_dpad_and_the_stick) {
+    Fixture f(kBigW, kBigH);
+    DialogView dialog(kDialogW, DialogView::Alignment::Left, Fonts_getSmall(), Fonts_getSmall());
+    MultilineTextView message(Fonts_getSmall());
+    message.setText(makeLines(100));
+    dialog.setContent(&message);
+    f.frame(dialog, kWholeBig);
+    const int line  = getDialogLineHeight();
+    const int top   = screenRectOf(layoutOnly(f, dialog, kWholeBig), message).y;
+    const auto at   = [&] { return screenRectOf(layoutOnly(f, dialog, kWholeBig), message).y; };
+    const int shown = getDialogChild(layoutOnly(f, dialog, kWholeBig), 2).getScreenRect().h;
+
+    CHECK(dialog.handleButton(makePress(input::Button::DpadDown)));
+    CHECK_EQ_INT(at(), top - line);
+    CHECK(dialog.handleButton(makePress(input::Button::AnalogDown)));
+    CHECK_EQ_INT(at(), top - 2 * line);
+    CHECK(dialog.handleButton(makePress(input::Button::AnalogUp)));
+    CHECK(dialog.handleButton(makePress(input::Button::DpadUp)));
+    CHECK_EQ_INT(at(), top);
+    CHECK(dialog.handleButton(makePress(input::Button::DpadRight)));
+    CHECK_EQ_INT(at(), top - shown);
+    CHECK(dialog.handleButton(makePress(input::Button::AnalogLeft)));
+    CHECK_EQ_INT(at(), top);
+    CHECK(!dialog.handleButton(makePress(input::Button::A)));
+}
+
+TEST(test_dialog_text_that_fits_does_not_move) {
+    Fixture f(kBigW, kBigH);
+    DialogView dialog(kDialogW, DialogView::Alignment::Left, Fonts_getSmall(), Fonts_getSmall());
+    MultilineTextView message(Fonts_getSmall());
+    message.setText(makeLines(2));
+    dialog.setContent(&message);
+    f.frame(dialog, kWholeBig);
+    const int top = screenRectOf(layoutOnly(f, dialog, kWholeBig), message).y;
+    CHECK(dialog.handleButton(makePress(input::Button::DpadDown)));
+    CHECK(dialog.handleButton(makePress(input::Button::DpadRight)));
+    CHECK_EQ_INT(screenRectOf(layoutOnly(f, dialog, kWholeBig), message).y, top);
+}
+
+// A list scrolls itself, thus the dialog leaves the D-pad to the page
+TEST(test_dialog_with_scrolling_content_shows_its_scrollbar) {
+    Fixture f(kBigW, kBigH);
+    DialogView dialog(kDialogW, DialogView::Alignment::Center, Fonts_getSmall(), Fonts_getSmall());
+    TestScrolling list;
+    list.extent = ScrollExtent{.contentHeight = 1000, .offset = 0, .shownHeight = 300};
+    dialog.setScrollingContent(&list, list);
+    f.frame(dialog, kWholeBig);
+    const UiLayoutContext& layout = layoutOnly(f, dialog, kWholeBig);
+    const SDL_Rect surface        = getDialogChild(layout, 0).getScreenRect();
+    const SDL_Rect content        = screenRectOf(layout, list);
+    CHECK_EQ_INT(content.w, getDialogContentWidth());
+    CHECK_EQ_INT(content.x, surface.x + SCALE1(15));
+    CHECK(getDialogChild(layout, 3).getView()->isVisible());
+    CHECK(!dialog.handleButton(makePress(input::Button::DpadDown)));
+
+    list.extent.contentHeight = 300;
+    const UiLayoutContext& fits = layoutOnly(f, dialog, kWholeBig);
+    CHECK_EQ_INT(screenRectOf(fits, list).x, surface.x + SCALE1(15) + ScrollbarView::getWidth() / 2);
+    CHECK(!getDialogChild(fits, 3).getView()->isVisible());
+}
 
 namespace {
 
@@ -2656,6 +2993,11 @@ int main() {
         printf("SKIP no font of the app at %s\n", RES_PATH);
         return 0;
     }
+    // Distinct colors for the roles, thus a test can tell the parts of a view by their color
+    CFG_setColor(COLOR_LIST_TEXT, 0xFFFFFFu);
+    CFG_setColor(COLOR_HINT, 0x999999u);
+    CFG_setColor(COLOR_BACKGROUND, 0x000000u);
+    CFG_setColor(COLOR_MAIN, 0x9B2257u);
     SDL_Surface* themeScreen = SDL_CreateRGBSurfaceWithFormat(0, 1, 1, 32, SDL_PIXELFORMAT_ARGB8888);
     Theme_init(themeScreen);
     RUN(test_text_that_fits_is_not_clipped_and_does_not_scroll);
@@ -2732,12 +3074,19 @@ int main() {
     RUN(test_multiline_cut_shows_the_lines_that_fit);
     RUN(test_multiline_without_a_cut_shows_each_line);
     RUN(test_dialog_takes_the_height_of_its_content);
+    RUN(test_dialog_text_that_fits_has_equal_margins_and_no_scrollbar);
+    RUN(test_dialog_text_that_does_not_fit_scrolls_with_a_scrollbar);
+    RUN(test_dialog_scrolls_its_text_on_the_dpad_and_the_stick);
+    RUN(test_dialog_text_that_fits_does_not_move);
+    RUN(test_dialog_with_scrolling_content_shows_its_scrollbar);
     RUN(test_dialog_pages_give_the_earphone_buttons_to_the_playback);
     RUN(test_controls_help_ignores_start_with_a_volume_button);
+    RUN(test_controls_help_stays_open_on_a_direction);
     RUN(test_quit_dialog_ignores_start_with_a_volume_button);
     RUN(test_confirm_dialog_gives_yes_on_a_and_no_on_b);
     RUN(test_database_error_dialog_closes_on_a_pad_button);
     RUN(test_database_error_dialog_scrolls_a_long_text);
+    RUN(test_database_error_dialog_stays_open_on_down_with_a_text_that_fits);
     RUN(test_database_error_dialog_stays_open_at_a_media_key);
     RUN(test_database_error_dialog_ignores_a_press_from_before_the_reset);
     RUN(test_status_group_refresh_with_the_same_pixels_changes_nothing);
@@ -2762,6 +3111,13 @@ int main() {
     RUN(test_list_tells_where_it_can_scroll);
     RUN(test_empty_list_cannot_scroll);
     RUN(test_scroll_view_tells_where_it_can_scroll);
+    RUN(test_scroll_view_gives_the_extent_that_shows);
+    RUN(test_list_gives_the_extent_of_its_whole_rows);
+    RUN(test_scrollbar_thumb_shows_the_part_that_shows);
+    RUN(test_scrollbar_thumb_is_no_shorter_than_a_line);
+    RUN(test_scrollbar_thumb_fills_a_track_shorter_than_a_line);
+    RUN(test_scrollbar_hides_when_the_content_fits);
+    RUN(test_scrollbar_is_dirty_only_when_the_thumb_moves);
     RUN(test_list_screen_lays_out_the_list_inside_the_side_margins);
     RUN(test_empty_state_replaces_the_list_and_the_indicators);
     RUN(test_bitmap_is_scaled_into_the_view);

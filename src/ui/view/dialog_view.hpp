@@ -1,8 +1,13 @@
 #ifndef __UI_VIEW_DIALOG_VIEW_HPP__
 #define __UI_VIEW_DIALOG_VIEW_HPP__
 
+#include <memory>
+#include <span>
 #include <string>
 
+#include "input/input_events.hpp"
+#include "ui/view/scroll_view.hpp"
+#include "ui/view/scrollbar_view.hpp"
 #include "ui/view/text_view.hpp"
 #include "ui/view/ui_view.hpp"
 
@@ -33,11 +38,30 @@ public:
     void setHint(const std::string& text) { hint.setText(text); }
 
     /**
-     * Shows content between the title and the hint, as high as its layout makes it. The content
-     * gets the height that the dialog leaves inside the margins of the screen. A centered dialog
-     * puts the content in the middle, as wide as its layout makes it.
+     * Shows `content` between the title and the hint. Content that is higher than the room of the
+     * dialog scrolls, and a scrollbar shows at its right. The content is narrower by the width of
+     * the scrollbar, also when it fits. A centered dialog puts the content in the middle, as wide
+     * as its layout makes it. The caller keeps `content` alive.
      */
-    void setContent(UiView* content) { this->content = content; }
+    void setContent(UiView* content);
+
+    /**
+     * Shows `content` between the title and the hint, with a scrollbar that follows `scrolling`.
+     * `scrolling` is `content` or a view in it, and it scrolls itself: handleButton() does not
+     * move it. The content gets the height that the dialog leaves inside the margins of the
+     * screen, and is narrower by the width of the scrollbar. The caller keeps both alive.
+     */
+    void setScrollingContent(UiView* content, const ScrollingView& scrolling);
+
+    /** Returns the repeats of the buttons that handleButton() uses. */
+    static std::span<const input::ButtonRequest> getButtonRequests();
+
+    /**
+     * Scrolls the content of setContent() for a press or a repeat of the D-pad or of the analog
+     * stick: up and down by a line, left and right by a page.
+     * Returns: true when the event is a button that scrolls
+     */
+    bool handleButton(const input::ButtonEvent& event);
 
     void layout(UiLayoutContext& context) override;
 
@@ -46,12 +70,19 @@ private:
     void layoutText(UiLayoutContext& context, UiLayoutContext& measuring, TextView& text, const SDL_Rect& surface,
                     int y);
 
+    /** Makes the scrollbar follow `target`, where it does not follow it already. */
+    void setScrollbarTarget(const ScrollingView& target);
+
     int width;
     Alignment alignment;
     DialogFrameView frame;
     TextView title;
     TextView hint;
     UiView* content = nullptr;
+    /** Scrolls the content of setContent() */
+    ScrollView scrollView;
+    const ScrollingView* scrolling = nullptr;
+    std::unique_ptr<ScrollbarView> scrollbar;
 };
 
 #endif

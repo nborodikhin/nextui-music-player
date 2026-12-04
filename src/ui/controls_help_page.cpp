@@ -39,7 +39,8 @@ private:
     std::vector<Row> rows;
 };
 
-int getRowHeight() { return SCALE1(18); }
+/** Returns the height of a row: a line of the text of a dialog, thus a scroll moves by whole rows. */
+int getRowHeight() { return Fonts_getMetric(Fonts_getSmall(), FONT_METRIC_LINE_HEIGHT); }
 
 /** The width of the column of the buttons */
 int getButtonWidth() { return SCALE1(75); }
@@ -75,24 +76,27 @@ void ControlsHelpView::layout(UiLayoutContext& context) {
 
 /**
  * The buttons that close Controls Help when pressed. START closes it on a short press or a long
- * press, thus START with a volume button does not close it.
+ * press, thus START with a volume button does not close it. The D-pad scrolls it.
  */
-constexpr uint32_t kHelpCloseButtons =
-    getButtonBit(Button::A) | getButtonBit(Button::B) | getButtonBit(Button::X) | getButtonBit(Button::Y) |
-    getButtonBit(Button::Select) | getButtonBit(Button::DpadUp) |
-    getButtonBit(Button::DpadDown) | getButtonBit(Button::DpadLeft) | getButtonBit(Button::DpadRight) |
-    getButtonBit(Button::L1) | getButtonBit(Button::R1) | getButtonBit(Button::Menu);
+constexpr uint32_t kHelpCloseButtons = getButtonBit(Button::A) | getButtonBit(Button::B) | getButtonBit(Button::X) |
+                                       getButtonBit(Button::Y) | getButtonBit(Button::Select) |
+                                       getButtonBit(Button::L1) | getButtonBit(Button::R1) |
+                                       getButtonBit(Button::Menu);
 
 class ControlsHelpPageImpl final : public UiPageImpl<ControlsHelpPage> {
 public:
     explicit ControlsHelpPageImpl(HelpId helpId)
         : UiPageImpl(PageKind::Dialog),
-          dialog(SCALE1(240), DialogView::Alignment::Left, Fonts_getMedium(), Fonts_getSmall()),
+          // The room of the scrollbar comes on top, thus the rows keep their width
+          dialog(SCALE1(240) + ScrollbarView::getWidth(), DialogView::Alignment::Left, Fonts_getMedium(),
+                 Fonts_getSmall()),
           rows(get_controls_help(helpId, &title), Fonts_getSmall()) {
         dialog.setTitle(title);
         dialog.setContent(&rows);
         dialog.setHint("Press any button to close");
     }
+
+    std::span<const ButtonRequest> getButtonRequests() const override { return DialogView::getButtonRequests(); }
 
     void layout(UiLayoutContext& context) override { context.layoutChild(dialog, context.getMaxRect()); }
 
@@ -105,6 +109,7 @@ public:
     }
 
     bool onButtonEvent(const ButtonEvent& event) override {
+        if (dialog.handleButton(event)) return true;
         if (event.isSingleButton(Button::Start)) close();
         return true;
     }

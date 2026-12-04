@@ -296,6 +296,15 @@ int ListView::getShownBottom() const {
     return bottom;
 }
 
+ScrollExtent ListView::getScrollExtent() const {
+    // The part that shows is the whole rows, thus the extent reaches the end with the last row
+    return ScrollExtent{
+        .contentHeight = totalHeight,
+        .offset        = scrollY,
+        .shownHeight   = getShownBottom(),
+    };
+}
+
 void ListView::layout(UiLayoutContext& context) {
     leaving.clear();
     const UiSize size = context.getSize();

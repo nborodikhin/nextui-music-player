@@ -308,7 +308,7 @@ struct DialogFixture {
     }
     ~DialogFixture() { SDL_FreeSurface(screen); }
 
-    /** The layout of the view: the dialog, the up indicator and the down indicator */
+    /** The layout of the view: the dialog */
     const UiLayoutContext* root = nullptr;
 
     void layout() {
@@ -323,9 +323,8 @@ struct DialogFixture {
     SDL_Rect frame() const { return child(child(*root, 0), 0).getScreenRect(); }
     /** The rows: the content of the dialog, after the frame and the title */
     SDL_Rect rows() const { return child(child(*root, 0), 2).getScreenRect(); }
-    bool upShows() const { return child(*root, 1).getView()->isVisible(); }
-    bool downShows() const { return child(*root, 2).getView()->isVisible(); }
-    SDL_Rect down() const { return child(*root, 2).getScreenRect(); }
+    /** The scrollbar: after the rows */
+    bool scrollbarShows() const { return child(child(*root, 0), 3).getView()->isVisible(); }
 
     bool press(Button button) { return controller.onButtonEvent(ButtonEvent{0, event::ShortPress{button}}); }
 };
@@ -343,22 +342,16 @@ TEST(test_dialog_with_few_rows_is_as_high_as_its_rows) {
     CHECK_EQ_INT(f.rows().h, 30);
     CHECK_EQ_INT(f.frame().h, empty.frame().h + 30);
     CHECK(30 < room);
-    CHECK(!f.upShows());
-    CHECK(!f.downShows());
+    CHECK(!f.scrollbarShows());
 }
 
-TEST(test_dialog_with_more_rows_than_the_room_shows_whole_rows_and_the_down_indicator) {
+TEST(test_dialog_with_more_rows_than_the_room_shows_whole_rows_and_the_scrollbar) {
     const int room = getDialogRoom();
     DialogFixture f(room / 10 + 5);
-    const int indicatorHeight = f.down().h;
-    const int listHeight      = f.rows().h - indicatorHeight;
     CHECK(f.rows().h <= room);
-    CHECK_EQ_INT(listHeight % 10, 0);
-    CHECK(listHeight + 10 + indicatorHeight > room);
-    CHECK(f.downShows());
-    CHECK(!f.upShows());
-    // The down indicator sits directly under the last row
-    CHECK_EQ_INT(f.down().y, f.rows().y + listHeight);
+    CHECK_EQ_INT(f.rows().h % 10, 0);
+    CHECK(f.rows().h + 10 > room);
+    CHECK(f.scrollbarShows());
 }
 
 TEST(test_dialog_keeps_its_height_when_the_cursor_goes_to_the_last_row) {
@@ -367,8 +360,7 @@ TEST(test_dialog_keeps_its_height_when_the_cursor_goes_to_the_last_row) {
     CHECK(f.press(Button::DpadUp));
     CHECK_EQ_INT(f.controller.getSelectedIndex(), static_cast<int>(f.adapter.ids.size()) - 1);
     f.layout();
-    CHECK(f.upShows());
-    CHECK(!f.downShows());
+    CHECK(f.scrollbarShows());
     CHECK_EQ_INT(f.frame().h, before.h);
     CHECK_EQ_INT(f.frame().y, before.y);
 }
@@ -419,7 +411,7 @@ int main() {
     RUN(test_set_selection_of_the_shown_selection_gives_nothing);
     RUN(test_controller_gives_the_items_of_the_list);
     RUN(test_dialog_with_few_rows_is_as_high_as_its_rows);
-    RUN(test_dialog_with_more_rows_than_the_room_shows_whole_rows_and_the_down_indicator);
+    RUN(test_dialog_with_more_rows_than_the_room_shows_whole_rows_and_the_scrollbar);
     RUN(test_dialog_keeps_its_height_when_the_cursor_goes_to_the_last_row);
     RUN(test_dialog_start_starts_the_wait_before_the_selected_row_scrolls);
     Fonts_unload();

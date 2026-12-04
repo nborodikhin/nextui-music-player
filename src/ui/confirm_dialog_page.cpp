@@ -1,7 +1,7 @@
 #include "ui/confirm_dialog_page.hpp"
 
 #include "ui/view/dialog_view.hpp"
-#include "ui/view/text_view.hpp"
+#include "ui/view/multiline_text_view.hpp"
 #include "ui_fonts.h"
 #include "ui_theme.h"
 
@@ -20,15 +20,17 @@ public:
     ConfirmDialogPageImpl(const std::string& title, const std::string& message)
         : UiPageImpl(PageKind::Dialog),
           dialog(SCALE1(280), DialogView::Alignment::Center, Fonts_getMedium(), Fonts_getSmall()),
-          messageView(Fonts_getSmall(), true) {
+          messageView(Fonts_getSmall()) {
         dialog.setTitle(title);
         if (!message.empty()) {
-            messageView.setText(message);
-            messageView.setColor(Theme_getColor(THEME_ROLE_SECONDARY, false));
+            messageView.setText(SpannedText().add(message, THEME_ROLE_SECONDARY));
+            messageView.setCentered(true);
             dialog.setContent(&messageView);
         }
         dialog.setHint("A: Yes   B: No");
     }
+
+    std::span<const ButtonRequest> getButtonRequests() const override { return DialogView::getButtonRequests(); }
 
     void layout(UiLayoutContext& context) override { context.layoutChild(dialog, context.getMaxRect()); }
 
@@ -38,6 +40,7 @@ public:
     }
 
     bool onButtonEvent(const ButtonEvent& event) override {
+        if (dialog.handleButton(event)) return true;
         if (event.isSingleButton(Button::A)) finish(true);
         if (event.isSingleButton(Button::B)) close();
         return true;
@@ -45,7 +48,7 @@ public:
 
 private:
     DialogView dialog;
-    TextView messageView;
+    MultilineTextView messageView;
 };
 
 }  // namespace
