@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -32,6 +33,8 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent
 DEVICE_PLATFORMS = ("tg5040", "tg5050", "my355", "h700")
+# The toolchain image of a device platform, with no tag, thus "latest".
+TOOLCHAIN_IMAGE = "ghcr.io/loveretro/{}-toolchain"
 ALL_PLATFORMS = DEVICE_PLATFORMS + ("desktop",)
 BUILD_KINDS = ("debug", "release")
 PAK_NAME = "Music Player.pak"
@@ -642,17 +645,21 @@ def describe(status):
     )
 
 
-def warn_unpinned(statuses):
-    lines = ["MODIFIED DEPENDENCY"]
-    for status in statuses:
-        lines.append(describe(status))
-    lines.append("Run ./dev deps fetch --force to restore the checkout.")
+def warn_block(lines):
     width = max(len(line) for line in lines) + 4
     border = "!" * width
     block = [border]
     block.extend("! " + line.ljust(width - 4) + " !" for line in lines)
     block.append(border)
     print(colorize("\n".join(block), YELLOW), file=sys.stderr, flush=True)
+
+
+def warn_unpinned(statuses):
+    lines = ["MODIFIED DEPENDENCY"]
+    for status in statuses:
+        lines.append(describe(status))
+    lines.append("Run ./dev deps fetch --force to restore the checkout.")
+    warn_block(lines)
 
 
 def resolve_ref(root, ref, remote):
@@ -1717,7 +1724,7 @@ def run_container(runtime, platform, command, check=True):
             "-w",
             CONTAINER_PROJECT,
             "--rm",
-            "ghcr.io/loveretro/{}-toolchain".format(platform),
+            TOOLCHAIN_IMAGE.format(platform),
         ]
     )
     container_command.extend(command)
@@ -1957,20 +1964,128 @@ def write_app_version(platform, kind, version):
         path.write_text(content)
 
 
+class ToolchainImageCheck:
+    """Compares each local toolchain image with the "latest" of the registry, in the background.
+
+    An image that was never pulled, an error and a check that does not complete in time give no
+    result, thus they show nothing.
+    """
+
+    TIMEOUT_S = 5
+    DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+    MANIFEST_TYPES = ", ".join((
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    ))
+
+    def __init__(self, runtime):
+        self.runtime = runtime
+        self.old_platforms = []
+        self.lock = threading.Lock()
+        self.threads = []
+
+    def start(self):
+        for platform in DEVICE_PLATFORMS:
+            thread = threading.Thread(target=self._check, args=(platform,), daemon=True)
+            thread.start()
+            self.threads.append(thread)
+
+    def report(self):
+        deadline = time.monotonic() + self.TIMEOUT_S
+        for thread in self.threads:
+            thread.join(max(0, deadline - time.monotonic()))
+        with self.lock:
+            old = [platform for platform in DEVICE_PLATFORMS if platform in self.old_platforms]
+        if not old:
+            return
+        lines = ["OLD TOOLCHAIN IMAGE"]
+        for platform in old:
+            lines.append("{}: {} pull {}".format(
+                platform, self.runtime, TOOLCHAIN_IMAGE.format(platform)))
+        warn_block(lines)
+
+    def _check(self, platform):
+        try:
+            local = self._local_digests(platform)
+            if local is None:
+                return
+            remote = self._remote_digest(platform)
+            if remote is None:
+                return
+            if remote not in local:
+                with self.lock:
+                    self.old_platforms.append(platform)
+        except Exception:
+            pass
+
+    def _local_digests(self, platform):
+        image = TOOLCHAIN_IMAGE.format(platform)
+        result = subprocess.run(
+            [self.runtime, "image", "inspect", "--format", "{{json .RepoDigests}}",
+             image + ":latest"],
+            capture_output=True,
+            text=True,
+            timeout=self.TIMEOUT_S,
+            check=False,
+        )
+        if result.returncode != 0:
+            return None
+        digests = json.loads(result.stdout)
+        if not isinstance(digests, list) or not all(isinstance(d, str) for d in digests):
+            return None
+        prefix = image + "@"
+        return {d[len(prefix):] for d in digests if d.startswith(prefix)}
+
+    def _remote_digest(self, platform):
+        repository = PurePosixPath(TOOLCHAIN_IMAGE.format(platform)).relative_to("ghcr.io")
+        token_url = "https://ghcr.io/token?" + urllib.parse.urlencode(
+            {"scope": "repository:{}:pull".format(repository)})
+        with urllib.request.urlopen(token_url, timeout=self.TIMEOUT_S) as response:
+            token = json.load(response).get("token")
+        if not isinstance(token, str) or not token:
+            return None
+        request = urllib.request.Request(
+            "https://ghcr.io/v2/{}/manifests/latest".format(repository),
+            method="HEAD",
+            headers={
+                "Authorization": "Bearer " + token,
+                "Accept": self.MANIFEST_TYPES,
+            },
+        )
+        with urllib.request.urlopen(request, timeout=self.TIMEOUT_S) as response:
+            digest = response.headers.get("Docker-Content-Digest")
+        if not digest or not self.DIGEST.fullmatch(digest):
+            return None
+        return digest
+
+
 def build_platforms(platforms, runtime="docker", kind="debug", requested_version="auto"):
     version = app_version(requested_version)
     check_dependencies()
-    if any(platform != "desktop" for platform in platforms):
-        fetch_zig(ZIG_DEVICE_SYSTEM)
-    if "desktop" in platforms:
-        fetch_zig(ZIG_HOST_SYSTEM)
-    for platform in platforms:
-        print("== Building {} ({}) ==".format(platform, kind), flush=True)
-        write_app_version(platform, kind, version)
-        if platform == "desktop":
-            build_desktop(kind)
-        else:
-            build_device(platform, runtime, kind)
+    image_check = None
+    if any(platform in DEVICE_PLATFORMS for platform in platforms):
+        image_check = ToolchainImageCheck(runtime)
+        image_check.start()
+    try:
+        if any(platform != "desktop" for platform in platforms):
+            fetch_zig(ZIG_DEVICE_SYSTEM)
+        if "desktop" in platforms:
+            fetch_zig(ZIG_HOST_SYSTEM)
+        for platform in platforms:
+            print("== Building {} ({}) ==".format(platform, kind), flush=True)
+            write_app_version(platform, kind, version)
+            if platform == "desktop":
+                build_desktop(kind)
+            else:
+                build_device(platform, runtime, kind)
+    except KeyboardInterrupt:
+        image_check = None
+        raise
+    finally:
+        if image_check is not None:
+            image_check.report()
 
 
 def parse_manifest(platforms):
@@ -2953,18 +3068,23 @@ def command_build(args):
 
 
 def command_test(_args):
+    # The test binaries hold this path, thus it stays the same for each run. The data of the
+    # last run stays for a look after a failure.
     test_tmp_root = ROOT / ".test_tmp"
-    test_tmp_root.mkdir(parents=True, exist_ok=True)
-    test_tmp_dir = Path(tempfile.mkdtemp(prefix="run-", dir=test_tmp_root))
     try:
-        env = os.environ.copy()
-        env["TEST_TEMP_DIR"] = str(test_tmp_dir)
-        fetch_zig(ZIG_HOST_SYSTEM)
-        fetch_sqlite()
-        run_command(["make", "-C", str(ROOT / "test")], env=env)
-        return 0
-    finally:
-        shutil.rmtree(test_tmp_dir, ignore_errors=True)
+        shutil.rmtree(test_tmp_root)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        raise DevError("cannot empty {}: {}".format(test_tmp_root, error))
+    test_tmp_dir = test_tmp_root / "data"
+    test_tmp_dir.mkdir(parents=True)
+    env = os.environ.copy()
+    env["TEST_TEMP_DIR"] = str(test_tmp_dir)
+    fetch_zig(ZIG_HOST_SYSTEM)
+    fetch_sqlite()
+    run_command(["make", "-C", str(ROOT / "test")], env=env)
+    return 0
 
 
 def command_clean(args):
