@@ -41,6 +41,15 @@ SpannedText buildHelpText() {
         .add("Find more stations at: fmstream.org");
 }
 
+/**
+ * The buttons that close Radio Help when pressed. START closes it on a short press or a long
+ * press, thus START with a volume button does not close it. The D-pad scrolls it.
+ */
+constexpr uint32_t kHelpCloseButtons = getButtonBit(Button::A) | getButtonBit(Button::B) | getButtonBit(Button::X) |
+                                       getButtonBit(Button::Y) | getButtonBit(Button::Select) |
+                                       getButtonBit(Button::L1) | getButtonBit(Button::R1) |
+                                       getButtonBit(Button::Menu);
+
 class RadioHelpPageImpl final : public UiPageImpl<RadioHelpPage> {
 public:
     RadioHelpPageImpl()
@@ -50,7 +59,7 @@ public:
         dialog.setTitle("How to Add Stations");
         content.setText(buildHelpText());
         dialog.setContent(&content);
-        dialog.setHint("Press B to close");
+        dialog.setHint("Press any button to close");
     }
 
     std::span<const ButtonRequest> getButtonRequests() const override { return DialogView::getButtonRequests(); }
@@ -58,13 +67,16 @@ public:
     void layout(UiLayoutContext& context) override { context.layoutChild(dialog, context.getMaxRect()); }
 
     bool onRawEvent(const RawEvent& event) override {
+        if (const auto* typedEvent = std::get_if<event::ButtonPressed>(&event.kind)) {
+            if (getButtonBit(typedEvent->button) & kHelpCloseButtons) close();
+        }
         // A media key goes on to the earphone buttons of the global handler
         return isButtonEvent(event);
     }
 
     bool onButtonEvent(const ButtonEvent& event) override {
         if (dialog.handleButton(event)) return true;
-        if (event.isSingleButton(Button::B)) close();
+        if (event.isSingleButton(Button::Start)) close();
         return true;
     }
 

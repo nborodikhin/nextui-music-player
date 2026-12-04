@@ -34,6 +34,7 @@
 #include "input/input_driver.hpp"
 #include "ui/confirm_dialog_page.hpp"
 #include "ui/controls_help_page.hpp"
+#include "ui/radio_help_page.hpp"
 #include "ui/database_error_dialog_page.hpp"
 #include "ui/file_browser_page.hpp"
 #include "ui/quit_dialog_page.hpp"
@@ -2092,6 +2093,20 @@ TEST(test_controls_help_stays_open_on_a_direction) {
     }
 }
 
+TEST(test_radio_help_closes_on_a_button_outside_the_directions) {
+    using input::Button;
+    const RadioHelpPage help;
+    CHECK(pressClosesDialog(help, {Button::Start}));
+    CHECK(pressClosesDialog(help, {Button::A}));
+    CHECK(pressClosesDialog(help, {Button::B}));
+    CHECK(pressClosesDialog(help, {Button::Y}));
+    CHECK(!pressClosesDialog(help, {Button::Plus, Button::Start}));
+    CHECK(!pressClosesDialog(help, {Button::Start, Button::Minus}));
+    for (Button button : {Button::DpadUp, Button::DpadDown, Button::DpadLeft, Button::DpadRight, Button::AnalogDown}) {
+        CHECK(!pressClosesDialog(help, {button}));
+    }
+}
+
 TEST(test_quit_dialog_ignores_start_with_a_volume_button) {
     using input::Button;
     CHECK(pressClosesDialog(QuitDialogPage{}, {Button::Start}));
@@ -2169,6 +2184,7 @@ TEST(test_dialog_pages_give_the_earphone_buttons_to_the_playback) {
     const std::vector<std::string> want = {"toggle"};
     CHECK(pressEarphoneButtonOn(QuitDialogPage{}) == want);
     CHECK(pressEarphoneButtonOn(ControlsHelpPage(HELP_MAIN_MENU)) == want);
+    CHECK(pressEarphoneButtonOn(RadioHelpPage{}) == want);
 }
 
 namespace input {
@@ -3133,6 +3149,7 @@ int main() {
     RUN(test_dialog_pages_give_the_earphone_buttons_to_the_playback);
     RUN(test_controls_help_ignores_start_with_a_volume_button);
     RUN(test_controls_help_stays_open_on_a_direction);
+    RUN(test_radio_help_closes_on_a_button_outside_the_directions);
     RUN(test_quit_dialog_ignores_start_with_a_volume_button);
     RUN(test_confirm_dialog_gives_yes_on_a_and_no_on_b);
     RUN(test_database_error_dialog_closes_on_a_pad_button);
