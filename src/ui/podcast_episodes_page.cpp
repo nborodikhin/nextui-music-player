@@ -132,7 +132,7 @@ public:
         hasDesc                = !line.empty();
         if (hasDesc) {
             SpannedText span;
-            span.add(line, THEME_ROLE_SECONDARY);
+            span.add(line, {.role = THEME_ROLE_SECONDARY});
             descView.setText(span);
         } else {
             descView.setText("");

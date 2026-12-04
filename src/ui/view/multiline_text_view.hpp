@@ -60,14 +60,24 @@ protected:
     void onAttach(UiContext& context) override;
 
 private:
-    /** A part of one line in one role, rendered in white */
+    /** A part of one line in one role and one font, rendered in white */
     struct Run {
         SDL_Surface* bitmap;
+        TTF_Font* font;
         ThemeRole role;
         int x;
         int line;
     };
 
+    /** Geometry of one wrapped line, in pixels */
+    struct LineMetrics {
+        int width   = 0;
+        int height  = 0;
+        int ascent  = 0;
+        int descent = 0;
+    };
+
+    int getLineBoxHeight(const LineMetrics& line) const;
     void wrap(int width);
     void freeRuns();
 
@@ -75,9 +85,7 @@ private:
     Wrap wrapMode = Wrap::Words;
     SpannedText text;
     std::vector<Run> runs;
-    /** The width of each line, in pixels */
-    std::vector<int> lineWidths;
-    int lineCount       = 0;
+    std::vector<LineMetrics> lines;
     int shownLineCount  = 0;
     int fixedLineHeight = 0;
     int maxLines        = 0;
