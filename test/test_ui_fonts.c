@@ -8,6 +8,7 @@
 #include "test.h"
 #include "ui_fonts.h"
 #include "defines.h"
+#include "config.h"
 
 // The metrics of a font, in pixels above the baseline. The x-height is the height
 // of a lowercase letter with no ascender; a digit is taller and has no descender.
@@ -66,7 +67,47 @@ TEST(test_font_metrics) {
     TTF_CloseFont(font);
 }
 
+TEST(test_font_steps) {
+    CHECK(Fonts_getStepped(NULL, 1) == NULL);
+
+    if (TTF_WasInit() == 0 && TTF_Init() != 0) {
+        printf("    SKIP no TTF: %s\n", TTF_GetError());
+        return;
+    }
+
+    CFG_setFontFile(NULL);
+    Fonts_load();
+    if (!Fonts_getLarge()) {
+        printf("    SKIP no app font at %s\n", RES_PATH);
+        Fonts_unload();
+        return;
+    }
+
+    CHECK(Fonts_getStepped(Fonts_getSmall(), -2) == Fonts_getTiny());
+    CHECK(Fonts_getStepped(Fonts_getSmall(), -1) == Fonts_getTiny());
+    CHECK(Fonts_getStepped(Fonts_getSmall(), 0) == Fonts_getSmall());
+    CHECK(Fonts_getStepped(Fonts_getSmall(), 1) == Fonts_getMedium());
+    CHECK(Fonts_getStepped(Fonts_getSmall(), 2) == Fonts_getLarge());
+
+    CHECK(Fonts_getStepped(Fonts_getLarge(), -2) == Fonts_getSmall());
+    CHECK(Fonts_getStepped(Fonts_getLarge(), -1) == Fonts_getMedium());
+    CHECK(Fonts_getStepped(Fonts_getLarge(), 1) == Fonts_getLarge());
+    CHECK(Fonts_getStepped(Fonts_getLarge(), 2) == Fonts_getLarge());
+
+    TTF_Font *custom = TTF_OpenFont("../NextUI/workspace/all/show2/"
+                                    "RoundedMplus1c-Bold-reduced.ttf", SCALE1(18));
+    if (custom) {
+        CHECK(Fonts_getStepped(custom, -1) == custom);
+        CHECK(Fonts_getStepped(custom, 0) == custom);
+        CHECK(Fonts_getStepped(custom, 1) == custom);
+        TTF_CloseFont(custom);
+    }
+
+    Fonts_unload();
+}
+
 int main(void) {
     RUN(test_font_metrics);
+    RUN(test_font_steps);
     return test_summary();
 }

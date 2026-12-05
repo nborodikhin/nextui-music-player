@@ -23,7 +23,7 @@ public:
           messageView(Fonts_getSmall()) {
         dialog.setTitle(title);
         if (!message.empty()) {
-            messageView.setText(SpannedText().add(message, THEME_ROLE_SECONDARY));
+            messageView.setText(SpannedText().add(message, {.role = THEME_ROLE_SECONDARY}));
             messageView.setCentered(true);
             dialog.setContent(&messageView);
         }

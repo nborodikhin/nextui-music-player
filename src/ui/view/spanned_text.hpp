@@ -1,16 +1,29 @@
 #ifndef __UI_VIEW_SPANNED_TEXT_HPP__
 #define __UI_VIEW_SPANNED_TEXT_HPP__
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "ui_theme.h"
 
-/** A part of a text that shows in the color of one theme role. */
+/**
+ * The visual style of a text span. An attribute at its default value takes the style of its
+ * parent or of the view.
+ */
+struct SpanStyle {
+    std::optional<ThemeRole> role;
+    /** Font size offset from the font of the view, in steps on the UI font scale. */
+    int size = 0;
+
+    bool operator==(const SpanStyle&) const = default;
+};
+
+/** A part of a text with its visual style. */
 struct TextSpan {
     std::string text;
-    ThemeRole role = THEME_ROLE_PRIMARY;
+    SpanStyle style;
 
     bool operator==(const TextSpan&) const = default;
 };
@@ -21,11 +34,29 @@ struct TextSpan {
  */
 class SpannedText {
 public:
-    /** Adds text in the color of role at the end. Returns: this text, for the next call */
-    SpannedText& add(std::string text, ThemeRole role = THEME_ROLE_PRIMARY) {
-        spans.push_back(TextSpan{std::move(text), role});
+    /**
+     * Adds `text` with `style` at the end.
+     * Returns: this text, for the next call
+     */
+    SpannedText& add(std::string text, SpanStyle style = {}) {
+        spans.push_back(TextSpan{std::move(text), style});
         return *this;
     }
+
+    /**
+     * Adds `text` and a line break with `style` at the end.
+     * Returns: this text, for the next call
+     */
+    SpannedText& addLine(std::string text = {}, SpanStyle style = {}) {
+        text += '\n';
+        return add(std::move(text), style);
+    }
+
+    /**
+     * Adds a line break at the end.
+     * Returns: this text, for the next call
+     */
+    SpannedText& br() { return add("\n"); }
 
     const std::vector<TextSpan>& getSpans() const { return spans; }
 

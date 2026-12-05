@@ -24,6 +24,11 @@ TTF_Font* Fonts_getMedium(void);  // General medium (lists)
 TTF_Font* Fonts_getSmall(void);   // Badges, secondary text
 TTF_Font* Fonts_getTiny(void);    // Genre, bitrate
 
+// Returns the UI font (`Tiny`, `Small`, `Medium`, `Large`) that is `steps`
+// steps from `base`, clamped to `[Tiny, Large]`. Returns `base` where `base`
+// is NULL or is not one of those four fonts.
+TTF_Font* Fonts_getStepped(TTF_Font* base, int steps);
+
 // A metric of a font, in pixels.
 //
 // The first three come from a glyph of the font, and each measures up from the
