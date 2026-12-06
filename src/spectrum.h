@@ -7,10 +7,10 @@ extern "C" {
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "player.h"
 #include "ui_layers.h"
 
-#define SPECTRUM_FFT_SIZE 512
-#define SPECTRUM_BARS 64
+#define SPECTRUM_BARS PLAYER_SPECTRUM_LEVELS
 
 typedef enum {
     SPECTRUM_STYLE_VERTICAL = 0, // Vertical gradient within each bar (default)

@@ -24,6 +24,10 @@
 # float arithmetic, with the FFT and the paint left in spectrum.c. It declares
 # itself in spectrum.h, which holds no platform include.
 #
+# player_spectrum.c is the spectrum part of the player: the hand-off of a frame of
+# sound and its analysis, with the FFT of src/audio/. It declares itself in
+# player.h, which includes SDL for its types only, as ui_theme_utils.c does.
+#
 # stopwatch.cpp is the same shape as spectrum_ceiling.c: a count of time, with the
 # clock passed in. It holds the C functions and the C++ class of stopwatch.h.
 #
@@ -81,7 +85,8 @@ BIN      = bin
 
 TESTS    = $(BIN)/test_list_nav $(BIN)/test_toast_state \
            $(BIN)/test_file_utils $(BIN)/test_keyboard_map $(BIN)/test_ui_theme \
-           $(BIN)/test_utf8 $(BIN)/test_spectrum_ceiling $(BIN)/test_screen_title \
+           $(BIN)/test_utf8 $(BIN)/test_spectrum_ceiling $(BIN)/test_player_spectrum \
+           $(BIN)/test_screen_title \
            $(BIN)/test_stopwatch $(BIN)/test_error \
            $(BIN)/test_podcast_episode_layout $(BIN)/test_frame_state \
            $(BIN)/test_lyric_window $(BIN)/test_db $(BIN)/test_settings \
@@ -294,6 +299,12 @@ $(BIN)/test_id3: test_id3.c $(SRC)/id3.c $(SRC)/id3.h $(SRC)/utf8.c $(SRC)/utf8.
 $(BIN)/test_spectrum_ceiling: test_spectrum_ceiling.c $(SRC)/spectrum_ceiling.c \
                               $(SRC)/spectrum.h test.h | $(BIN)
 	$(CC) $(CFLAGS) $(INC) -o $@ test_spectrum_ceiling.c $(SRC)/spectrum_ceiling.c -lm
+
+$(BIN)/test_player_spectrum: test_player_spectrum.c $(SRC)/player_spectrum.c \
+                             $(SRC)/audio/kiss_fft.c $(SRC)/audio/kiss_fftr.c \
+                             $(SRC)/player.h test.h | $(BIN)
+	$(CC) $(CFLAGS) $(INC) -I$(SRC)/audio -o $@ test_player_spectrum.c $(SRC)/player_spectrum.c \
+	      $(SRC)/audio/kiss_fft.c $(SRC)/audio/kiss_fftr.c -lm -lpthread
 
 # The database tests compile and link the SQLite version of the devices, not the
 # library of the host, thus SQL that the devices do not have fails here too.

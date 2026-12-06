@@ -1497,6 +1497,10 @@ static void audio_callback(void* userdata, Uint8* stream, int len) {
             // Get audio from radio module
             int samples_got = Radio_getAudioSamples(out, samples_needed * AUDIO_CHANNELS);
 
+            // The spectrum takes the sound of the source, before the volume and the
+            // processing of the output, as the branch of a file does
+            if (samples_got > 0) PlayerSpectrum_capture(out, samples_got, current_sample_rate);
+
             // If we got less than needed, fill rest with silence
             if (samples_got < samples_needed * AUDIO_CHANNELS) {
                 memset(&out[samples_got], 0, (samples_needed * AUDIO_CHANNELS - samples_got) * sizeof(int16_t));
@@ -1524,17 +1528,6 @@ static void audio_callback(void* userdata, Uint8* stream, int len) {
                         out[i] = speaker_soft_limit(out[i], limiter_thresh);
                 }
             }
-
-            // Copy to visualization buffer (non-blocking), as the branch of a
-            // file does. The spectrum reads this buffer and asks nothing about
-            // what made the samples.
-            if (samples_got > 0 && pthread_mutex_trylock(&ctx->vis_mutex) == 0) {
-                int vis_samples = samples_got;
-                if (vis_samples > 2048) vis_samples = 2048;
-                memcpy(ctx->vis_buffer, out, vis_samples * sizeof(int16_t));
-                ctx->vis_buffer_pos = vis_samples;
-                pthread_mutex_unlock(&ctx->vis_mutex);
-            }
         } else {
             // CONNECTING or other states - output silence
             memset(stream, 0, len);
@@ -1559,6 +1552,12 @@ static void audio_callback(void* userdata, Uint8* stream, int len) {
     if (ctx->use_streaming) {
         // Read from circular buffer
         size_t samples_read = circular_buffer_read(&ctx->stream_buffer, out, samples_needed);
+
+        // The spectrum takes the sound of the source, before the volume and the processing
+        // of the output
+        if (samples_read > 0) {
+            PlayerSpectrum_capture(out, (int)(samples_read * AUDIO_CHANNELS), current_sample_rate);
+        }
 
         // If not enough data, fill rest with silence
         if (samples_read < (size_t)samples_needed) {
@@ -1587,15 +1586,6 @@ static void audio_callback(void* userdata, Uint8* stream, int len) {
                 if (limiter_thresh > 0.0f)
                     out[i] = speaker_soft_limit(out[i], limiter_thresh);
             }
-        }
-
-        // Copy to visualization buffer (non-blocking)
-        if (samples_read > 0 && pthread_mutex_trylock(&ctx->vis_mutex) == 0) {
-            int vis_samples = samples_read * AUDIO_CHANNELS;
-            if (vis_samples > 2048) vis_samples = 2048;
-            memcpy(ctx->vis_buffer, out, vis_samples * sizeof(int16_t));
-            ctx->vis_buffer_pos = vis_samples;
-            pthread_mutex_unlock(&ctx->vis_mutex);
         }
 
         // Update position (account for playback speed)
@@ -1632,7 +1622,6 @@ int Player_init(void) {
     memset(&player, 0, sizeof(PlayerContext));
 
     pthread_mutex_init(&player.mutex, NULL);
-    pthread_mutex_init(&player.vis_mutex, NULL);
 
     player.volume = 1.0f;
     player.playback_speed = 1.0f;
@@ -1923,7 +1912,7 @@ void Player_quit(void) {
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 
     pthread_mutex_destroy(&player.mutex);
-    pthread_mutex_destroy(&player.vis_mutex);
+    PlayerSpectrum_free();
 
     player.audio_initialized = false;
 }
@@ -2754,24 +2743,6 @@ const char* Player_getCurrentFile(void) {
 
 const char* Player_getEmbeddedLyrics(void) {
     return player.lyrics;
-}
-
-int Player_getVisBuffer(int16_t* buffer, int max_samples) {
-    if (!buffer || max_samples <= 0) return 0;
-
-    pthread_mutex_lock(&player.vis_mutex);
-    int samples_to_copy = player.vis_buffer_pos;
-    if (samples_to_copy > max_samples) samples_to_copy = max_samples;
-    if (samples_to_copy > 0) {
-        memcpy(buffer, player.vis_buffer, samples_to_copy * sizeof(int16_t));
-    }
-    // The read takes the samples. A caller that gets nothing thus knows that the
-    // audio callback wrote nothing since the last read, whatever the reason: a
-    // pause, a stop, an empty buffer or the end of a track.
-    player.vis_buffer_pos = 0;
-    pthread_mutex_unlock(&player.vis_mutex);
-
-    return samples_to_copy;
 }
 
 const WaveformData* Player_getWaveform(void) {
