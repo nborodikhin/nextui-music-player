@@ -5,7 +5,6 @@
 #include "settings.h"
 #include "defines.h"
 #include "api.h"
-#include "audio/kiss_fftr.h"
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
@@ -31,25 +30,8 @@
 // callbacks, and a fall that starts after them is still quick to the eye.
 #define SOUND_GONE_MS 250u
 #define PEAK_DECAY 0.97f
-// The levels of a bar are in dB below a sine at full scale. A bar of the whole
-// height is at MAX_DB, thus loud music has room above it.
-#define MIN_DB -65.0f
-#define MAX_DB -15.0f
 
-// The magnitude that the FFT gives for a sine at full scale: half the frame,
-// times 0.5 for the Hann window.
-#define FULL_SCALE_MAGNITUDE (SPECTRUM_FFT_SIZE / 4.0f)
-
-// Music has less energy in each bin as the frequency goes up. This gain per
-// octave from TILT_PIVOT_HZ keeps the bars of a typical mix at one height.
-#define TILT_DB_PER_OCTAVE 4.5f
-#define TILT_PIVOT_HZ 1000.0f
-#define FREQ_DISTRIBUTION 0.6f  // <1.0 = more bars for high freq, >1.0 = more bars for low freq
-
-static kiss_fftr_cfg fft_cfg = NULL;
-static kiss_fft_scalar fft_input[SPECTRUM_FFT_SIZE];
-static kiss_fft_cpx fft_output[SPECTRUM_FFT_SIZE / 2 + 1];
-static float hann_window[SPECTRUM_FFT_SIZE];
+static bool initialized = false;
 static float prev_bars[SPECTRUM_BARS];
 typedef struct {
     float bars[SPECTRUM_BARS];
@@ -58,10 +40,10 @@ typedef struct {
 } SpectrumData;
 
 static SpectrumData spectrum_data;
-static int16_t sample_buffer[SPECTRUM_FFT_SIZE * 2];
 
-static int bin_ranges[SPECTRUM_BARS + 1];
-static float freq_compensation[SPECTRUM_BARS];  // Per-band gain compensation
+// The serial of the last frame of sound that the spectrum read. It stays across the visits
+// of the playing screens, thus a frame that one visit read does not feed the bars of the next.
+static uint32_t last_serial = 0;
 
 static int spec_x = 0, spec_y = 0, spec_w = 0, spec_h = 0;
 static bool position_set = false;
@@ -186,42 +168,6 @@ static void get_bar_color(int bar_index, float magnitude, uint8_t* r, uint8_t* g
     }
 }
 
-static void init_hann_window(void) {
-    for (int i = 0; i < SPECTRUM_FFT_SIZE; i++) {
-        hann_window[i] = 0.5f * (1.0f - cosf(2.0f * M_PI * i / (SPECTRUM_FFT_SIZE - 1)));
-    }
-}
-
-static void init_bin_ranges(void) {
-    float min_freq = 80.0f;
-    float max_freq = 16000.0f;
-    float sample_rate = 48000.0f;
-    float bin_resolution = sample_rate / SPECTRUM_FFT_SIZE;
-
-    int min_bin = (int)(min_freq / bin_resolution);
-    int max_bin = (int)(max_freq / bin_resolution);
-    if (max_bin > SPECTRUM_FFT_SIZE / 2) max_bin = SPECTRUM_FFT_SIZE / 2;
-    // Bin 0 is the DC offset and not a sound. It also has no frequency for the tilt.
-    if (min_bin < 1) min_bin = 1;
-
-    for (int i = 0; i <= SPECTRUM_BARS; i++) {
-        float t = (float)i / SPECTRUM_BARS;
-        // Apply distribution curve: <1.0 compresses low freq, expands high freq
-        t = powf(t, FREQ_DISTRIBUTION);
-        float freq = min_freq * powf(max_freq / min_freq, t);
-        int bin = (int)(freq / bin_resolution);
-        if (bin < min_bin) bin = min_bin;
-        if (bin > max_bin) bin = max_bin;
-        bin_ranges[i] = bin;
-    }
-
-    for (int i = 0; i < SPECTRUM_BARS; i++) {
-        int end_bin = bin_ranges[i + 1] > bin_ranges[i] ? bin_ranges[i + 1] : bin_ranges[i] + 1;
-        float center_hz = sqrtf((float)bin_ranges[i] * (float)end_bin) * bin_resolution;
-        freq_compensation[i] = TILT_DB_PER_OCTAVE * log2f(center_hz / TILT_PIVOT_HZ);
-    }
-}
-
 void Spectrum_init(void) {
     read_settings();
 
@@ -234,11 +180,9 @@ void Spectrum_init(void) {
     // clears it on the way out, thus a stale position cannot reach the next
     // screen, and a screen that renders one time keeps the position that it gave.
 
-    if (fft_cfg) return;  // Already initialized
+    if (initialized) return;
 
-    fft_cfg = kiss_fftr_alloc(SPECTRUM_FFT_SIZE, 0, NULL, NULL);
-    init_hann_window();
-    init_bin_ranges();
+    initialized = true;
     memset(prev_bars, 0, sizeof(prev_bars));
     memset(&spectrum_data, 0, sizeof(spectrum_data));
 }
@@ -250,10 +194,7 @@ void Spectrum_quit(void) {
     // The way out of a playing screen is the one exit with no fall
     SpectrumCeiling_clear(&ceiling);
 
-    if (fft_cfg) {
-        kiss_fftr_free(fft_cfg);
-        fft_cfg = NULL;
-    }
+    initialized = false;
 }
 
 static bool bars_have_height(void) {
@@ -289,23 +230,21 @@ void Spectrum_reset(void) {
     memset(prev_bars, 0, sizeof(prev_bars));
     memset(&spectrum_data, 0, sizeof(spectrum_data));
 
-    // The buffer can hold what the sound that went wrote into it. A read takes
-    // those samples away, thus they do not read as the sound of the new source.
-    Player_getVisBuffer(sample_buffer, SPECTRUM_FFT_SIZE * 2);
+    // The last frame can be of the sound that went. The spectrum takes it as read, thus it
+    // does not read as the sound of the new source.
+    PlayerSpectrum spectrum;
+    Player_getSpectrum(last_serial, &spectrum);
+    last_serial = spectrum.serial;
 }
 
 void Spectrum_update(void) {
-    if (!fft_cfg) return;
+    if (!initialized) return;
 
-    // A read takes the samples, thus a read that gives less than a whole frame
-    // says that the sound stopped. The reason does not matter: a pause, a stop,
-    // an empty buffer or the end of a track each give the same answer.
-    //
-    // The window reads two values for each sample of the frame, thus a whole
-    // frame is SPECTRUM_FFT_SIZE * 2 values. A read that gives less holds the
-    // values of the last frame in its upper part, thus it is not a frame.
-    int samples = Player_getVisBuffer(sample_buffer, SPECTRUM_FFT_SIZE * 2);
-    bool samples_arrived = samples >= SPECTRUM_FFT_SIZE * 2;
+    // A read with no new frame says that the sound stopped. The reason does not matter: a
+    // pause, a stop, an empty buffer or the end of a track each give the same answer.
+    PlayerSpectrum spectrum;
+    bool samples_arrived = Player_getSpectrum(last_serial, &spectrum);
+    last_serial = spectrum.serial;
 
     uint32_t now = SDL_GetTicks();
 
@@ -340,42 +279,13 @@ void Spectrum_update(void) {
 
     bars_fall_last_ms = now;
 
-    for (int i = 0; i < SPECTRUM_FFT_SIZE; i++) {
-        float left = sample_buffer[i * 2];
-        float right = sample_buffer[i * 2 + 1];
-        float mono = (left + right) * 0.5f;
-        fft_input[i] = (mono / 32768.0f) * hann_window[i];
-    }
-
-    kiss_fftr(fft_cfg, fft_input, fft_output);
-
     for (int i = 0; i < SPECTRUM_BARS; i++) {
-        int start_bin = bin_ranges[i];
-        int end_bin = bin_ranges[i + 1];
-        if (end_bin <= start_bin) end_bin = start_bin + 1;
+        float level = spectrum.levels[i];
 
-        float sum = 0.0f;
-        int count = 0;
-        for (int j = start_bin; j < end_bin && j < SPECTRUM_FFT_SIZE / 2 + 1; j++) {
-            float re = fft_output[j].r;
-            float im = fft_output[j].i;
-            float mag = sqrtf(re * re + im * im);
-            sum += mag;
-            count++;
-        }
-
-        float avg_mag = (count > 0) ? sum / count : 0.0f;
-
-        float db = 20.0f * log10f(avg_mag / FULL_SCALE_MAGNITUDE + 1e-10f);
-        db += freq_compensation[i];
-        float normalized = (db - MIN_DB) / (MAX_DB - MIN_DB);
-        if (normalized < 0.0f) normalized = 0.0f;
-        if (normalized > 1.0f) normalized = 1.0f;
-
-        if (normalized > prev_bars[i]) {
-            prev_bars[i] = normalized;
+        if (level > prev_bars[i]) {
+            prev_bars[i] = level;
         } else {
-            prev_bars[i] = prev_bars[i] * SMOOTHING_FACTOR + normalized * (1.0f - SMOOTHING_FACTOR);
+            prev_bars[i] = prev_bars[i] * SMOOTHING_FACTOR + level * (1.0f - SMOOTHING_FACTOR);
         }
 
         spectrum_data.bars[i] = prev_bars[i];

@@ -93,11 +93,6 @@ typedef struct {
     bool repeat;            // Loop current track
     float playback_speed;   // Playback speed multiplier (0.5 - 2.0)
 
-    // Audio buffer for visualization
-    int16_t vis_buffer[2048];  // Stereo samples for FFT
-    int vis_buffer_pos;
-    pthread_mutex_t vis_mutex;
-
     // SDL Audio
     int audio_device;
     bool audio_initialized;
@@ -170,9 +165,21 @@ const TrackInfo* Player_getTrackInfo(void);
 // Get current file path
 const char* Player_getCurrentFile(void);
 
-// Get visualization buffer (for spectrum analyzer)
-// Returns number of samples copied
-int Player_getVisBuffer(int16_t* buffer, int max_samples);
+#define PLAYER_SPECTRUM_LEVELS 64
+
+typedef struct {
+    // The level of each range of frequencies, from the lowest range: 0 at the floor of the
+    // range of the levels, 1 at the top. No smoothing, no fall and no peak.
+    float    levels[PLAYER_SPECTRUM_LEVELS];
+    // Goes up by one with each new frame of sound. A reader compares it with the value of
+    // its last read to see whether sound arrived.
+    uint32_t serial;
+} PlayerSpectrum;
+
+// Fills `spectrum` with the levels of the last frame of sound that the source gave, before
+// the volume and the processing of the output. Call it from one thread only.
+// Returns: true when a frame of sound arrived after the read that gave `last_serial`
+bool Player_getSpectrum(uint32_t last_serial, PlayerSpectrum* spectrum);
 
 // Get waveform overview data (for static waveform progress display)
 const WaveformData* Player_getWaveform(void);
@@ -242,6 +249,17 @@ USBHIDEvent Player_pollUSBHID(void);
 
 // Cleanup USB HID monitoring
 void Player_quitUSBHID(void);
+
+// --- Internal: player_spectrum.c ---
+
+// Keeps the first part of `samples`, interleaved stereo values of the output at
+// `sample_rate`, as the next frame of sound. `count` is the number of values. A `count`
+// smaller than one frame gives no frame, and makes the frame that waits invalid. Does not
+// block: where a read holds the frame, the samples go.
+void PlayerSpectrum_capture(const int16_t* samples, int count, int sample_rate);
+
+// Frees the FFT. The next read allocates it again.
+void PlayerSpectrum_free(void);
 
 #ifdef __cplusplus
 }
