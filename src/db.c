@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 #include "defines.h"
 #include "api.h"
@@ -299,15 +300,25 @@ static bool migrate(sqlite3* database, DbInitFailure* failure) {
     return success;
 }
 
+// Writes the path of the database file at the standard app data path to `path`, which holds
+// MAX_PATH bytes. Returns false when the path does not fit.
+static bool get_database_path(char* path) {
+    int length = userdata_snpath("music-player.db", path, MAX_PATH);
+    if (length < 0 || length >= MAX_PATH) {
+        LOG_error("[Db] the database path is too long\n");
+        return false;
+    }
+    return true;
+}
+
 bool Db_init(DbInitFailure* failure) {
     if (failure) *failure = (DbInitFailure){.kind = DB_INIT_FAILURE_OTHER};
     // The paths are on the stack, thus the log gives them also when no memory is free
     char path[MAX_PATH];
     char directory[MAX_PATH];
-    int path_length      = userdata_snpath("music-player.db", path, sizeof(path));
+    if (!get_database_path(path)) return false;
     int directory_length = userdata_snpath("", directory, sizeof(directory));
-    if (path_length < 0 || (size_t)path_length >= sizeof(path) || directory_length < 0 ||
-        (size_t)directory_length >= sizeof(directory)) {
+    if (directory_length < 0 || (size_t)directory_length >= sizeof(directory)) {
         LOG_error("[Db] the database path is too long\n");
         return false;
     }
@@ -321,13 +332,7 @@ bool Db_init(DbInitFailure* failure) {
     return Db_initInternal(path, failure);
 }
 
-bool Db_initInternal(const char* path, DbInitFailure* failure) {
-    if (failure) *failure = (DbInitFailure){.kind = DB_INIT_FAILURE_OTHER};
-    if (!path || !path[0]) {
-        LOG_error("[Db] database path is empty\n");
-        return false;
-    }
-
+static bool open_database(const char* path, DbInitFailure* failure) {
     Db_quit();
     if (!ensure_connection_key()) return false;
 
@@ -349,6 +354,50 @@ bool Db_initInternal(const char* path, DbInitFailure* failure) {
         Db_quit();
         return false;
     }
+    return true;
+}
+
+bool Db_initInternal(const char* path, DbInitFailure* failure) {
+    if (failure) *failure = (DbInitFailure){.kind = DB_INIT_FAILURE_OTHER};
+    if (!path || !path[0]) {
+        LOG_error("[Db] database path is empty\n");
+        return false;
+    }
+
+    if (open_database(path, failure)) return true;
+    if (failure) failure->file_exists = access(path, F_OK) == 0;
+    return false;
+}
+
+// Removes `path`. A file that does not exist counts as removed.
+static bool remove_database_file(const char* path) {
+    if (unlink(path) == 0 || errno == ENOENT) return true;
+    LOG_error("[Db] failed to delete %s: %s\n", path, strerror(errno));
+    return false;
+}
+
+bool Db_deleteDatabaseFile(void) {
+    char path[MAX_PATH];
+    if (!get_database_path(path)) return false;
+    return Db_deleteDatabaseFileInternal(path);
+}
+
+bool Db_deleteDatabaseFileInternal(const char* path) {
+    if (!path || !path[0]) return false;
+
+    // The journal files go first, thus a failure never leaves a journal without its database
+    char journal[MAX_PATH];
+    static const char* const kJournalSuffixes[] = {"-wal", "-shm"};
+    for (size_t index = 0; index < sizeof(kJournalSuffixes) / sizeof(kJournalSuffixes[0]); index++) {
+        int length = snprintf(journal, sizeof(journal), "%s%s", path, kJournalSuffixes[index]);
+        if (length < 0 || (size_t)length >= sizeof(journal)) {
+            LOG_error("[Db] the journal path of %s is too long\n", path);
+            return false;
+        }
+        if (!remove_database_file(journal)) return false;
+    }
+    if (!remove_database_file(path)) return false;
+    LOG_info("[Db] deleted %s\n", path);
     return true;
 }
 

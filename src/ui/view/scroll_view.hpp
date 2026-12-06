@@ -22,14 +22,18 @@ public:
     /** Moves the content up by `pages` heights of this view, or down for a negative value. */
     void scrollPage(int pages);
 
-    /** Sets the move of up and down, in pixels. The default is the line height of the large font. */
+    /**
+     * Sets the move of up and down, in pixels. The default is the line height of the large font.
+     * While the content does not fit, this view then shows whole lines of that height only.
+     */
     void setLineHeight(int pixels) { lineHeight = pixels; }
 
     /** Returns the repeats of the buttons that handleButton() uses. */
     static std::span<const input::ButtonRequest> getButtonRequests();
 
     /**
-     * Scrolls for a press or a repeat of the D-pad: up and down by a line, left and right by a page.
+     * Scrolls for a press or a repeat of the D-pad or of the analog stick: up and down by a line,
+     * left and right by a page.
      * Returns: true when the event is a button that scrolls
      */
     bool handleButton(const input::ButtonEvent& event);

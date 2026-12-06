@@ -4,9 +4,11 @@
 #include <SDL2/SDL_ttf.h>
 
 #include <cstdint>
+#include <optional>
 
 #include "ui/view/button_hints_view.hpp"
 #include "ui/view/scroll_indicator_view.hpp"
+#include "ui/view/scrollbar_view.hpp"
 #include "ui/view/scrolling_view.hpp"
 #include "ui/view/status_group_view.hpp"
 #include "ui/view/title_text_view.hpp"
@@ -39,6 +41,14 @@ enum class ContentMargins : uint8_t {
     SidesAndFoot,
 };
 
+/** How a full-screen page shows that its content scrolls */
+enum class ScrollMarker : uint8_t {
+    /** An indicator above the content and one under the part that shows */
+    Indicators,
+    /** A scrollbar at the right of the content, as in a dialog. The content is narrower by its width. */
+    Scrollbar,
+};
+
 /**
  * A full-screen page: the title and the status group in the top pill row, the button hints in the
  * bottom pill row, and a content view in the body between them. A content that scrolls gets a
@@ -61,10 +71,12 @@ public:
     void setContent(UiView* content, ContentMargins margins = ContentMargins::None);
 
     /**
-     * Lays out `content` as setContent() does, and shows each scroll indicator while the content
-     * can scroll in its direction.
+     * Lays out `content` as setContent() does, and shows with `marker` that the content can
+     * scroll. With ScrollMarker::Scrollbar the content is narrower by the width of the scrollbar,
+     * also when it fits, thus it wraps the same way in the two cases.
      */
-    void setScrollingContent(ScrollingView* content, ContentMargins margins = ContentMargins::None);
+    void setScrollingContent(ScrollingView* content, ContentMargins margins = ContentMargins::None,
+                             ScrollMarker marker = ScrollMarker::Indicators);
 
     /** Starts the wait before the title scrolls. */
     void start();
@@ -90,6 +102,8 @@ private:
     ContentMargins margins          = ContentMargins::None;
     ScrollIndicatorView scrollUpView{ScrollIndicatorView::Direction::Up};
     ScrollIndicatorView scrollDownView{ScrollIndicatorView::Direction::Down};
+    /** Set for a scrolling content with ScrollMarker::Scrollbar */
+    std::optional<ScrollbarView> scrollbar;
     TaskId titleStart = 0;
     /** A start came before the attach */
     bool startPending = false;

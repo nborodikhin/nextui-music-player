@@ -2,7 +2,6 @@
 #include "ui/errors_page.hpp"
 
 #include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,20 +24,11 @@ constexpr const char* kRightHints[] = {"B", "BACK", nullptr};
 /** The file name of the log that launch.sh writes in the directory of the logs */
 constexpr const char* kLogFileName = "music-player.txt";
 
-/** Returns `path` for the user, with `<SDCARD>` in place of the path of the card. */
-std::string shortenCardPath(const std::string& path) {
-    // The result is never longer than the path with "<SDCARD>" added
-    std::string shortened(path.size() + sizeof("<SDCARD>"), '\0');
-    if (!get_card_display_path(path.c_str(), shortened.data(), shortened.size())) return path;
-    shortened.resize(strlen(shortened.c_str()));
-    return shortened;
-}
-
 std::string getIntroductionText() {
     const char* logsPath = getenv("LOGS_PATH");
     if (!logsPath || !logsPath[0]) return "See more detailed information in logs.";
     return "See more detailed information in logs: " +
-           shortenCardPath(std::string(logsPath) + "/" + kLogFileName);
+           getCardDisplayPath(std::string(logsPath) + "/" + kLogFileName);
 }
 
 std::string getHeadingText(ErrorClass errorClass) {
@@ -91,7 +81,7 @@ private:
             content.addChild(makeTextView(Fonts_getLarge(), getHeadingText(errorClass)));
             for (const std::string& report : reports) {
                 // A path has no words, thus each line of an item takes as many characters as fit
-                auto item = makeTextView(Fonts_getSmall(), "- " + shortenCardPath(report));
+                auto item = makeTextView(Fonts_getSmall(), "- " + getCardDisplayPath(report));
                 item->setWrap(MultilineTextView::Wrap::Characters);
                 content.addChild(std::move(item));
             }

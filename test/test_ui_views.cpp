@@ -35,7 +35,7 @@
 #include "ui/confirm_dialog_page.hpp"
 #include "ui/controls_help_page.hpp"
 #include "ui/radio_help_page.hpp"
-#include "ui/database_error_dialog_page.hpp"
+#include "ui/database_error_page.hpp"
 #include "ui/file_browser_page.hpp"
 #include "ui/quit_dialog_page.hpp"
 #include "ui/page/page_stack.hpp"
@@ -2199,32 +2199,48 @@ struct InputDriverTest {
 
 }  // namespace input
 
-// The database error dialog closes on each button of the pad outside the D-pad
-TEST(test_database_error_dialog_closes_on_a_pad_button) {
+// The database error page closes on B only
+TEST(test_database_error_page_closes_on_b) {
     using input::Button;
-    const DatabaseErrorDialogPage dialog{DbInitFailure{}};
-    for (Button button : {Button::A, Button::B, Button::X, Button::Y, Button::Start, Button::Select,
-                          Button::L1, Button::R2, Button::Menu, Button::Minus}) {
-        CHECK(pressClosesDialog(dialog, {button}));
-    }
-    for (Button button : {Button::DpadUp, Button::DpadDown, Button::DpadLeft, Button::DpadRight,
-                          Button::AnalogUp, Button::AnalogDown}) {
-        CHECK(!pressClosesDialog(dialog, {button}));
+    const DatabaseErrorPage page{DbInitFailure{}};
+    CHECK(pressClosesDialog(page, {Button::B}));
+    for (Button button : {Button::A, Button::X, Button::Y, Button::Start, Button::Select, Button::L1,
+                          Button::R2, Button::Menu, Button::Minus, Button::DpadUp, Button::DpadDown,
+                          Button::DpadLeft, Button::DpadRight, Button::AnalogUp, Button::AnalogDown}) {
+        CHECK(!pressClosesDialog(page, {button}));
     }
 }
 
-// A text that is higher than the screen scrolls on the D-pad, and another button closes the dialog
-TEST(test_database_error_dialog_scrolls_a_long_text) {
+// With a database file, X opens the confirmation: B then closes the confirmation, and the page stays.
+// Without a file, X opens nothing, thus B closes the page.
+TEST(test_database_error_page_offers_the_delete_only_for_a_file) {
+    using input::Button;
+    const DbInitFailure newerFile = {
+        .kind           = DB_INIT_FAILURE_NEWER_SCHEMA,
+        .file_exists    = true,
+        .file_version   = 17,
+        .binary_version = 14,
+    };
+    const DatabaseErrorPage withFile{newerFile};
+    CHECK(!pressClosesDialog(withFile, {Button::X}));
+    CHECK(!pressClosesDialog(withFile, {Button::X, Button::B}));
+    const DatabaseErrorPage withoutFile{DbInitFailure{}};
+    CHECK(pressClosesDialog(withoutFile, {Button::X, Button::B}));
+}
+
+// A text that is higher than the screen scrolls on the D-pad, and B closes the page
+TEST(test_database_error_page_scrolls_a_long_text) {
     using input::Button;
     Fixture f;
     RecordingPlayback playback;
     PageStack stack(playback);
     const DbInitFailure failure = {
         .kind           = DB_INIT_FAILURE_NEWER_SCHEMA,
+        .file_exists    = true,
         .file_version   = 17,
         .binary_version = 14,
     };
-    stack.start(DatabaseErrorDialogPage{failure}.createPageImpl(), f.compositor);
+    stack.start(DatabaseErrorPage{failure}.createPageImpl(), f.compositor);
     uint32_t now = 0;
     auto frame   = [&] {
         stack.tickInput();
@@ -2244,18 +2260,18 @@ TEST(test_database_error_dialog_scrolls_a_long_text) {
     frame();
     press(Button::DpadDown);
     CHECK(!stack.isDone());
-    press(Button::A);
+    press(Button::B);
     CHECK(stack.isDone());
     stack.closeAll();
 }
 
-// DOWN does not close the database error dialog also when its text fits
-TEST(test_database_error_dialog_stays_open_on_down_with_a_text_that_fits) {
+// DOWN does not close the database error page also when its text fits
+TEST(test_database_error_page_stays_open_on_down_with_a_text_that_fits) {
     using input::Button;
     Fixture f(kBigW, kBigH);
     RecordingPlayback playback;
     PageStack stack(playback);
-    stack.start(DatabaseErrorDialogPage{DbInitFailure{}}.createPageImpl(), f.compositor);
+    stack.start(DatabaseErrorPage{DbInitFailure{}}.createPageImpl(), f.compositor);
     uint32_t now = 0;
     auto frame   = [&] {
         stack.tickInput();
@@ -2275,17 +2291,17 @@ TEST(test_database_error_dialog_stays_open_on_down_with_a_text_that_fits) {
     frame();
     press(Button::DpadDown);
     CHECK(!stack.isDone());
-    press(Button::L1);
+    press(Button::B);
     CHECK(stack.isDone());
     stack.closeAll();
 }
 
-// A media key goes to the playback, and the database error dialog stays open
-TEST(test_database_error_dialog_stays_open_at_a_media_key) {
+// A media key goes to the playback, and the database error page stays open
+TEST(test_database_error_page_stays_open_at_a_media_key) {
     Fixture f;
     RecordingPlayback playback;
     PageStack stack(playback);
-    stack.start(DatabaseErrorDialogPage{DbInitFailure{}}.createPageImpl(), f.compositor);
+    stack.start(DatabaseErrorPage{DbInitFailure{}}.createPageImpl(), f.compositor);
     stack.startFrame(0);
     stack.getRawInput().onRawEvent({0, input::event::Media{input::MediaKey::PlayPause}});
     stack.tickInput();
@@ -2297,15 +2313,15 @@ TEST(test_database_error_dialog_stays_open_at_a_media_key) {
 }
 
 // After the reset of the pad, the release of a press from before the reset does not close the
-// dialog, and a new press closes it
-TEST(test_database_error_dialog_ignores_a_press_from_before_the_reset) {
+// page, and a new press closes it
+TEST(test_database_error_page_ignores_a_press_from_before_the_reset) {
     using input::Button;
     Fixture f;
     RecordingPlayback playback;
     PageStack stack(playback);
-    stack.start(DatabaseErrorDialogPage{DbInitFailure{}}.createPageImpl(), f.compositor);
+    stack.start(DatabaseErrorPage{DbInitFailure{}}.createPageImpl(), f.compositor);
     input::InputDriver driver;
-    const uint32_t a = input::getButtonBit(Button::A);
+    const uint32_t b = input::getButtonBit(Button::B);
     uint32_t now     = 0;
     auto frame       = [&](const input::PadState& state, bool reset) {
         stack.startFrame(now);
@@ -2317,10 +2333,10 @@ TEST(test_database_error_dialog_ignores_a_press_from_before_the_reset) {
         now += 16;
     };
     frame(input::PadState{.pressed = 0, .justPressed = 0, .justReleased = 0}, true);
-    frame(input::PadState{.pressed = 0, .justPressed = 0, .justReleased = a}, false);
+    frame(input::PadState{.pressed = 0, .justPressed = 0, .justReleased = b}, false);
     CHECK(!stack.isDone());
-    frame(input::PadState{.pressed = a, .justPressed = a, .justReleased = 0}, false);
-    frame(input::PadState{.pressed = 0, .justPressed = 0, .justReleased = a}, false);
+    frame(input::PadState{.pressed = b, .justPressed = b, .justReleased = 0}, false);
+    frame(input::PadState{.pressed = 0, .justPressed = 0, .justReleased = b}, false);
     CHECK(stack.isDone());
     stack.closeAll();
 }
@@ -2529,6 +2545,45 @@ std::string makeLines(int count) {
 
 input::ButtonEvent makePress(input::Button button) {
     return input::ButtonEvent{.time = 0, .kind = input::event::ShortPress{button}};
+}
+
+TEST(test_scroll_view_with_a_line_height_shows_whole_lines) {
+    Fixture f;
+    SizedView longText(kTitleColor, UiSize{100, 100});
+    ScrollView scroll;
+    scroll.setContent(&longText);
+    scroll.setLineHeight(10);
+    const SDL_Rect rect = {0, 0, 100, 45};
+    f.frame(scroll, rect);
+    CHECK(extentEquals(scroll.getScrollExtent(), 100, 0, 40));
+    CHECK_EQ_INT(scroll.getShownBottom(), 40);
+
+    SizedView shortText(kTitleColor, UiSize{100, 30});
+    scroll.setContent(&shortText);
+    f.frame(scroll, rect);
+    CHECK(extentEquals(scroll.getScrollExtent(), 30, 0, 45));
+}
+
+TEST(test_scroll_view_scrolls_on_the_analog_stick) {
+    Fixture f;
+    SizedView text(kTitleColor, UiSize{100, 200});
+    ScrollView scroll;
+    scroll.setContent(&text);
+    scroll.setLineHeight(10);
+    const SDL_Rect rect = {0, 0, 100, 40};
+    f.frame(scroll, rect);
+    CHECK(scroll.handleButton(makePress(input::Button::AnalogDown)));
+    f.frame(scroll, rect);
+    CHECK(extentEquals(scroll.getScrollExtent(), 200, 10, 40));
+    CHECK(scroll.handleButton(makePress(input::Button::AnalogRight)));
+    f.frame(scroll, rect);
+    CHECK(extentEquals(scroll.getScrollExtent(), 200, 50, 40));
+    CHECK(scroll.handleButton(makePress(input::Button::AnalogLeft)));
+    f.frame(scroll, rect);
+    CHECK(extentEquals(scroll.getScrollExtent(), 200, 10, 40));
+    CHECK(scroll.handleButton(makePress(input::Button::AnalogUp)));
+    f.frame(scroll, rect);
+    CHECK(extentEquals(scroll.getScrollExtent(), 200, 0, 40));
 }
 
 /** Returns the child at `index` of the layout of the dialog: frame, title, content, scrollbar, hint. */
@@ -3057,6 +3112,11 @@ int main() {
         printf("SKIP no font of the app at %s\n", RES_PATH);
         return 0;
     }
+    // The platform draws the button hints of a screen with its own fonts
+    font.large  = Fonts_getLarge();
+    font.medium = Fonts_getMedium();
+    font.small  = Fonts_getSmall();
+    font.tiny   = Fonts_getTiny();
     // Distinct colors for the roles, thus a test can tell the parts of a view by their color
     CFG_setColor(COLOR_LIST_TEXT, 0xFFFFFFu);
     CFG_setColor(COLOR_HINT, 0x999999u);
@@ -3152,11 +3212,12 @@ int main() {
     RUN(test_radio_help_closes_on_a_button_outside_the_directions);
     RUN(test_quit_dialog_ignores_start_with_a_volume_button);
     RUN(test_confirm_dialog_gives_yes_on_a_and_no_on_b);
-    RUN(test_database_error_dialog_closes_on_a_pad_button);
-    RUN(test_database_error_dialog_scrolls_a_long_text);
-    RUN(test_database_error_dialog_stays_open_on_down_with_a_text_that_fits);
-    RUN(test_database_error_dialog_stays_open_at_a_media_key);
-    RUN(test_database_error_dialog_ignores_a_press_from_before_the_reset);
+    RUN(test_database_error_page_closes_on_b);
+    RUN(test_database_error_page_offers_the_delete_only_for_a_file);
+    RUN(test_database_error_page_scrolls_a_long_text);
+    RUN(test_database_error_page_stays_open_on_down_with_a_text_that_fits);
+    RUN(test_database_error_page_stays_open_at_a_media_key);
+    RUN(test_database_error_page_ignores_a_press_from_before_the_reset);
     RUN(test_status_group_refresh_with_the_same_pixels_changes_nothing);
     RUN(test_status_group_refresh_gives_the_same_pixels);
     RUN(test_status_group_renders_when_a_value_settles);
@@ -3180,6 +3241,8 @@ int main() {
     RUN(test_empty_list_cannot_scroll);
     RUN(test_scroll_view_tells_where_it_can_scroll);
     RUN(test_scroll_view_gives_the_extent_that_shows);
+    RUN(test_scroll_view_scrolls_on_the_analog_stick);
+    RUN(test_scroll_view_with_a_line_height_shows_whole_lines);
     RUN(test_list_gives_the_extent_of_its_whole_rows);
     RUN(test_scrollbar_thumb_shows_the_part_that_shows);
     RUN(test_scrollbar_thumb_is_no_shorter_than_a_line);
