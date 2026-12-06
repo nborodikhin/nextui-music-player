@@ -468,6 +468,7 @@ TEST(open_failure_leaves_no_database) {
     DbInitFailure failure = {.kind = DB_INIT_FAILURE_NEWER_SCHEMA};
     CHECK(!Db_initInternal(missing_path, &failure));
     CHECK_EQ_INT(failure.kind, DB_INIT_FAILURE_OTHER);
+    CHECK(!failure.file_exists);
     CHECK(!Db_begin());
     CHECK(strstr(log_text, "remain open") == NULL);
     DbSettingsResult* result = Db_readSettings();
@@ -499,6 +500,7 @@ TEST(newer_database_is_not_changed) {
     CHECK_EQ_INT(failure.kind, DB_INIT_FAILURE_NEWER_SCHEMA);
     CHECK_EQ_INT(failure.file_version, 99);
     CHECK_EQ_INT(failure.binary_version, 14);
+    CHECK(failure.file_exists);
     CHECK(!Db_begin());
     CHECK(strstr(log_text, "remain open") == NULL);
     CHECK_EQ_INT(sqlite_user_version(database_path), 99);
@@ -513,6 +515,65 @@ TEST(negative_schema_version_is_not_a_newer_database) {
     CHECK(!Db_initInternal(database_path, &failure));
     CHECK_EQ_INT(failure.kind, DB_INIT_FAILURE_OTHER);
     CHECK_EQ_INT(sqlite_user_version(database_path), -1);
+    stop_test();
+}
+
+static bool file_exists(const char* path) {
+    return access(path, F_OK) == 0;
+}
+
+static bool database_journal_path(const char* suffix, char* out, size_t out_size) {
+    int length = snprintf(out, out_size, "%s%s", database_path, suffix);
+    return length > 0 && (size_t)length < out_size;
+}
+
+TEST(delete_removes_the_database_and_its_journal_files) {
+    CHECK(start_test());
+    char wal[sizeof(database_path) + 8];
+    char shm[sizeof(database_path) + 8];
+    CHECK(database_journal_path("-wal", wal, sizeof(wal)));
+    CHECK(database_journal_path("-shm", shm, sizeof(shm)));
+    CHECK(Db_initInternal(database_path, NULL));
+    Db_quit();
+    // The close of the last connection can remove the journal files, thus the test makes them
+    FILE* file = fopen(wal, "w");
+    if (file) fclose(file);
+    file = fopen(shm, "w");
+    if (file) fclose(file);
+    CHECK(file_exists(database_path) && file_exists(wal) && file_exists(shm));
+    CHECK(Db_deleteDatabaseFileInternal(database_path));
+    CHECK(!file_exists(database_path));
+    CHECK(!file_exists(wal));
+    CHECK(!file_exists(shm));
+    CHECK(strstr(log_text, "deleted") != NULL);
+    stop_test();
+}
+
+TEST(delete_without_files_succeeds) {
+    CHECK(start_test());
+    CHECK(Db_deleteDatabaseFileInternal(database_path));
+    stop_test();
+}
+
+TEST(failed_delete_of_a_journal_keeps_the_database) {
+    CHECK(start_test());
+    char wal[sizeof(database_path) + 8];
+    char shm[sizeof(database_path) + 8];
+    char blocker[sizeof(shm) + 8];
+    CHECK(database_journal_path("-wal", wal, sizeof(wal)));
+    CHECK(database_journal_path("-shm", shm, sizeof(shm)));
+    CHECK(sqlite_exec(database_path, "PRAGMA user_version = 99"));
+    FILE* file = fopen(wal, "w");
+    if (file) fclose(file);
+    // A directory in place of a file fails the removal, also for root
+    CHECK(mkdir_p(shm));
+    snprintf(blocker, sizeof(blocker), "%s/file", shm);
+    file = fopen(blocker, "w");
+    if (file) fclose(file);
+    CHECK(!Db_deleteDatabaseFileInternal(database_path));
+    CHECK(!file_exists(wal));
+    CHECK(file_exists(database_path));
+    CHECK(strstr(log_text, shm) != NULL);
     stop_test();
 }
 
@@ -1320,6 +1381,9 @@ int main(void) {
     RUN(damaged_file_gives_its_path_and_the_sqlite_message);
     RUN(newer_database_is_not_changed);
     RUN(negative_schema_version_is_not_a_newer_database);
+    RUN(delete_removes_the_database_and_its_journal_files);
+    RUN(delete_without_files_succeeds);
+    RUN(failed_delete_of_a_journal_keeps_the_database);
     RUN(failed_schema_migration_rolls_back);
     RUN(resume_file_is_removed_without_copying);
     RUN(settings_save_read_and_reset);

@@ -157,4 +157,21 @@ bool find_file(const char* root, const char* name, char* out, size_t out_size);
 }
 #endif
 
+#ifdef __cplusplus
+#include <cstring>
+#include <string>
+
+/**
+ * Returns `path` for the user, with "<SDCARD>" in place of the path of the card at its start. A
+ * path that is not on the card comes back as it is.
+ */
+inline std::string getCardDisplayPath(const std::string& path) {
+    // The result is never longer than the path with "<SDCARD>" added
+    std::string shown(path.size() + sizeof("<SDCARD>"), '\0');
+    if (!get_card_display_path(path.c_str(), shown.data(), shown.size())) return path;
+    shown.resize(strlen(shown.c_str()));
+    return shown;
+}
+#endif
+
 #endif

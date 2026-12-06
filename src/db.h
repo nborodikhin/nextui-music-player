@@ -22,6 +22,8 @@ typedef enum {
 
 typedef struct DbInitFailure {
     DbInitFailureKind kind;
+    // True when the database file is on the card
+    bool file_exists;
     // The schema versions of the file and of the binary, for DB_INIT_FAILURE_NEWER_SCHEMA only
     int file_version;
     int binary_version;
@@ -33,6 +35,9 @@ typedef struct DbInitFailure {
 bool Db_init(DbInitFailure* failure);
 /* Closes the database connections of the process. */
 void Db_quit(void);
+/* Deletes the database file at the standard app data path, and its WAL and shared-memory files.
+   Call it only while no connection is open. Returns false when a file stays. */
+bool Db_deleteDatabaseFile(void);
 
 /* Starts a transaction on the calling thread. */
 bool Db_begin(void);
@@ -223,6 +228,9 @@ bool Db_clearLastPlayed(void);
 /* Initializes the database at `path`. Returns false on a failure. Pass a struct in `failure` to
    get the cause of a failure, or NULL. The struct is valid only after a false result. */
 bool Db_initInternal(const char* path, DbInitFailure* failure);
+/* Deletes the database file at `path`, and its WAL and shared-memory files. Call it only while no
+   connection is open. Returns false when a file stays. */
+bool Db_deleteDatabaseFileInternal(const char* path);
 
 #ifdef __cplusplus
 }

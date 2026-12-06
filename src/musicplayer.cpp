@@ -31,7 +31,7 @@ extern "C" {
 
 // Module architecture
 #include "module_common.h"
-#include "ui/database_error_dialog_page.hpp"
+#include "ui/database_error_page.hpp"
 #include "ui/main_menu_page.hpp"
 #include "ui/page/page_stack.hpp"
 #include "music_session.h"
@@ -203,7 +203,7 @@ int main(int argc, char* argv[]) {
         // the reset drops what it read, thus that press does not close the dialog.
         PAD_poll();
         PadReset_run();
-        PageStack::run(DatabaseErrorDialogPage{databaseFailure}, display);
+        PageStack::run(DatabaseErrorPage{databaseFailure}, display);
         return EXIT_FAILURE;
     }
 

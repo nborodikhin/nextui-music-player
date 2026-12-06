@@ -87,12 +87,18 @@ void ScreenView::setContent(UiView* newContent, ContentMargins newMargins) {
     content          = newContent;
     scrollingContent = nullptr;
     margins          = newMargins;
+    scrollbar.reset();
 }
 
-void ScreenView::setScrollingContent(ScrollingView* newContent, ContentMargins newMargins) {
+void ScreenView::setScrollingContent(ScrollingView* newContent, ContentMargins newMargins, ScrollMarker marker) {
     content          = newContent;
     scrollingContent = newContent;
     margins          = newMargins;
+    if (newContent && marker == ScrollMarker::Scrollbar) {
+        scrollbar.emplace(*newContent);
+    } else {
+        scrollbar.reset();
+    }
 }
 
 void ScreenView::layout(UiLayoutContext& context) {
@@ -103,9 +109,16 @@ void ScreenView::layout(UiLayoutContext& context) {
     const int padding       = SCALE1(PADDING);
     const int side          = margins == ContentMargins::None ? 0 : padding;
     const int foot          = margins == ContentMargins::SidesAndFoot ? padding : 0;
-    const SDL_Rect bodyRect = {side, bodyTop, context.getMaxSize().w - side * 2, bodyBottom - bodyTop - foot};
+    SDL_Rect bodyRect       = {side, bodyTop, context.getMaxSize().w - side * 2, bodyBottom - bodyTop - foot};
+    if (scrollbar) bodyRect.w -= ScrollbarView::getWidth();
     context.layoutChild(*content, bodyRect);
-    if (scrollingContent) layoutScrollIndicators(context, bodyRect);
+    if (scrollbar) {
+        // The scrollbar reads the extent of the content of this frame
+        context.layoutChild(*scrollbar, SDL_Rect{bodyRect.x + bodyRect.w, bodyRect.y, ScrollbarView::getWidth(),
+                                                 scrollingContent->getShownBottom()});
+    } else if (scrollingContent) {
+        layoutScrollIndicators(context, bodyRect);
+    }
 }
 
 void ScreenView::layoutScrollIndicators(UiLayoutContext& context, const SDL_Rect& contentRect) {
