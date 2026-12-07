@@ -325,17 +325,16 @@ static int split_pairs(KeyChars* out, int offset, const char* pairs,
     return used;
 }
 
-// Pairs a pairs string holds, counting only the ones that are complete. The
-// glyph filter can drop some of them, so this is an upper bound.
-static int pair_count(const char* pairs) {
-    int count = 0;
+int KeyboardMap_pairCount(const char* pairs) {
+    if (!pairs || pairs[0] == '\0') return -1;
 
+    int count = 0;
     for (const char* c = pairs; *c; ) {
         int first = UTF8_charBytes(c);
-        if (first == 0 || c[first] == '\0') break;
+        if (first <= 0 || c[first] == '\0') return -1;
 
         int second = UTF8_charBytes(c + first);
-        if (second == 0) break;
+        if (second <= 0) return -1;
 
         count++;
         c += first + second;
@@ -404,18 +403,25 @@ static void label_backspace(GlyphSupportedFn supported, void* context) {
 }
 
 // Pairs every layout would hold if the font could draw them all: what the pools
-// have to have room for
+// have to have room for, or -1 when any source table has a malformed entry
 static int count_pairs(void) {
     int pairs = 0;
 
     for (int index = 0; index < LAYOUT_COUNT; index++) {
+        for (const SourceMapping* table = sources[index].keys; table->ansi != '\0'; table++) {
+            if (KeyboardMap_pairCount(table->pairs) < 0) return -1;
+        }
         for (int row = 0; row < KEYBOARD_ROWS; row++) {
             for (int col = 0; col < authored_lengths[row]; col++) {
                 const Key* key = &authored_rows[row][col];
                 if (key->action != KEY_TEXT) continue;
 
                 const char* mapping = source_pairs(index, key->ansi);
-                if (mapping) pairs += pair_count(mapping);
+                if (!mapping) continue;
+
+                int count = KeyboardMap_pairCount(mapping);
+                if (count < 0) return -1;
+                pairs += count;
             }
         }
     }
@@ -423,17 +429,11 @@ static int count_pairs(void) {
 }
 
 bool KeyboardMap_prepare(GlyphSupportedFn supported, void* context) {
-    place_keys();
-
-    keyboard.layouts      = layout_pointers;
-    keyboard.layout_count = 0;
-
     if (!supported) return false;
-
-    label_backspace(supported, context);
 
     // Sized before anything is split, so the second pass never runs short
     int pairs = count_pairs();
+    if (pairs <= 0) return false;
 
     // The running map stays usable until both pools are in hand
     char (*pool)[UTF8_CHAR_SIZE] = (char (*)[UTF8_CHAR_SIZE])calloc((size_t)pairs * 2, UTF8_CHAR_SIZE);
@@ -443,6 +443,11 @@ bool KeyboardMap_prepare(GlyphSupportedFn supported, void* context) {
         free(pool_pairs);
         return false;
     }
+
+    place_keys();
+    keyboard.layouts      = layout_pointers;
+    keyboard.layout_count = 0;
+    label_backspace(supported, context);
 
     free(char_pool);
     free(char_pairs);
