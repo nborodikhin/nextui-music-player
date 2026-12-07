@@ -552,9 +552,8 @@ int Lyrics_lineCount(void) {
     return lyrics_available ? lyrics_line_count : 0;
 }
 
-const char* Lyrics_lineText(int index) {
-    if (!lyrics_available || index < 0 || index >= lyrics_line_count) return NULL;
-    return lyrics_lines[index].text;
+const LyricLine* Lyrics_lines(void) {
+    return lyrics_lines;
 }
 
 bool Lyrics_isAvailable(void) {

@@ -4,18 +4,11 @@
 #include "defines.h"
 #include "api.h"
 #include "ui_radio_playing.h"
-#include "radio.h"
-#include "spectrum.h"
 #include "ui_fonts.h"
 #include "ui_layers.h"
 #include "ui_utils.h"
 #include "ui_theme.h"
 #include "ui_album_art.h"
-#include "album_art.h"
-
-// True while a station waits for its screen, before `Radio_play()` runs. The
-// module of the radio sets it, because only the module knows.
-static bool radio_ui_waiting_to_start = false;
 
 // The row of the state at the foot of the screen. The render records where
 // the row goes, and the painters of the layers draw there.
@@ -42,54 +35,69 @@ static bool       status_last_waiting = false;
 static bool       status_last_low_buffer = false;
 static bool       status_holds_row = false;
 
+// The spectrum: its box on the animation layer, and the surface that it draws on.
+// `spectrum_shown` says whether the last paint of the layer drew bars.
+static SDL_Rect     spectrum_box     = {0};
+static SDL_Surface* spectrum_surface = NULL;
+static bool         spectrum_shown   = false;
+
+static void free_spectrum_surface(void) {
+    if (spectrum_surface) {
+        SDL_FreeSurface(spectrum_surface);
+        spectrum_surface = NULL;
+    }
+}
+
+// Records the box of the spectrum, and makes its surface where it has none of that size
+static void set_spectrum_box(int x, int y, int w, int h) {
+    spectrum_box = (SDL_Rect){
+        .x = x,
+        .y = y,
+        .w = w,
+        .h = h,
+    };
+    if (spectrum_surface && spectrum_surface->w == w && spectrum_surface->h == h) return;
+    free_spectrum_surface();
+    if (w <= 0 || h <= 0) return;
+    spectrum_surface = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+}
+
+// Paints `spectrum` on the animation layer
+static void paint_spectrum(const SpectrumData* spectrum) {
+    spectrum_shown = spectrum->visible;
+    if (!spectrum->visible || !spectrum_surface) return;
+    SDL_FillRect(spectrum_surface, NULL, 0);
+    Spectrum_paint(spectrum_surface, spectrum);
+    UiLayer_blit(spectrum_surface, spectrum_box.x, spectrum_box.y, UI_LAYER_ANIMATION);
+}
+
 // Set where the display lost the layers, thus the next frame paints each one
 static bool layers_stale = false;
-
-void RadioUI_setWaitingToStart(bool waiting) {
-    radio_ui_waiting_to_start = waiting;
-}
 
 // The bar of the buffer says how much sound is ready to play. A station that
 // does not play has no such sound: a station that connects has not started,
 // and one that the user stopped keeps nothing. The bar therefore draws while
 // the sound plays, and while it stalls with the state that says so.
-static bool sound_is_running(void) {
-    RadioState state = Radio_getState();
-    return !radio_ui_waiting_to_start &&
-           (state == RADIO_STATE_PLAYING || state == RADIO_STATE_BUFFERING);
+static bool sound_is_running(const RadioPlayingData* data) {
+    return !data->waiting_to_start &&
+           (data->state == RADIO_STATE_PLAYING || data->state == RADIO_STATE_BUFFERING);
 }
 
-static RadioStation* get_station_by_index(int index) {
-    RadioStation* stations;
-    int count = Radio_getStations(&stations);
-    if (index >= 0 && index < count) {
-        return &stations[index];
-    }
-    return NULL;
-}
-
-// Render the radio playing screen
-void render_radio_playing(SDL_Surface* screen, int show_setting, int station_index) {
+void RadioPlaying_render(SDL_Surface* screen, int show_setting, const RadioPlayingData* data) {
     GFX_clear(screen);
 
-    // Render album art as triangular background (if available and not being fetched)
-    // Skip during fetch to avoid accessing potentially invalid surface
-    if (!album_art_is_fetching()) {
-        SDL_Surface* album_art = Radio_getAlbumArt();
-        if (album_art && album_art->w > 0 && album_art->h > 0) {
-            render_album_art_background(screen, album_art);
-        }
+    // Render album art as triangular background (if available)
+    SDL_Surface* album_art = data->art;
+    if (album_art && album_art->w > 0 && album_art->h > 0) {
+        render_album_art_background(screen, album_art);
     }
 
     int hw = screen->w;
     int hh = screen->h;
     char truncated[256];
 
-    RadioState state = Radio_getState();
-    const RadioMetadata* meta = Radio_getMetadata();
-    RadioStation* current_station = get_station_by_index(station_index);
-    RadioStation* stations;
-    int station_count = Radio_getStations(&stations);
+    // A station that is not in the list has no position and no data from the list
+    bool in_list = data->item_number > 0;
 
     // === TOP BAR ===
     int top_y = top_of_the_chip_box(screen, chip_height());
@@ -101,8 +109,8 @@ void render_radio_playing(SDL_Surface* screen, int show_setting, int station_ind
     // Station counter "01 - 12" (like track counter in local player). A station that is not in
     // the list has no position.
     char station_str[32];
-    snprintf(station_str, sizeof(station_str), "%02d - %02d", station_index + 1, station_count);
-    SDL_Surface* station_surf = current_station ? TTF_RenderUTF8_Blended(
+    snprintf(station_str, sizeof(station_str), "%02d - %02d", data->item_number, data->item_count);
+    SDL_Surface* station_surf = in_list ? TTF_RenderUTF8_Blended(
         Fonts_getTiny(), station_str, Theme_getColor(THEME_ROLE_SECONDARY, false)) : NULL;
     if (station_surf) {
         int station_x = chip.x + chip.w + SCALE1(8);
@@ -126,7 +134,7 @@ void render_radio_playing(SDL_Surface* screen, int show_setting, int station_ind
     int max_w_full = hw - SCALE1(PADDING * 2);
 
     // Genre (like Artist in local player) - gray, medium font
-    const char* genre = (current_station && current_station->genre[0]) ? current_station->genre : "Radio";
+    const char* genre = data->genre[0] ? data->genre : "Radio";
     UI_truncateText(Fonts_getArtist(), genre, truncated, max_w_half, 0);
     SDL_Surface* genre_surf = TTF_RenderUTF8_Blended(
         Fonts_getArtist(), truncated, Theme_getColor(THEME_ROLE_SECONDARY, false));
@@ -144,8 +152,8 @@ void render_radio_playing(SDL_Surface* screen, int show_setting, int station_ind
 
     // Station name - the size that the music player gives a track title, thus the
     // three playing screens hold one hierarchy.
-    const char* station_name = meta->station_name[0] ? meta->station_name :
-                               (current_station ? current_station->name : "Unknown Station");
+    const char* station_name = data->stream_name[0] ? data->stream_name :
+                               (in_list ? data->station_name : "Unknown Station");
     UI_truncateText(Fonts_getTitle(), station_name, truncated, max_w_full, 0);
     SDL_Surface* name_surf = TTF_RenderUTF8_Blended(
         Fonts_getTitle(), truncated, Theme_getColor(THEME_ROLE_PRIMARY, false));
@@ -162,10 +170,10 @@ void render_radio_playing(SDL_Surface* screen, int show_setting, int station_ind
     }
 
     // Now Playing - Title on top (white, large), Artist below (gray, small)
-    if (meta->title[0]) {
+    if (data->title[0]) {
         // Title with text wrapping (max 3 lines)
         TTF_Font* title_font = Fonts_getArtist();
-        const char* src = meta->title;
+        const char* src = data->title;
         int max_lines = 3;
         int lines_rendered = 0;
 
@@ -232,9 +240,9 @@ void render_radio_playing(SDL_Surface* screen, int show_setting, int station_ind
             lines_rendered++;
         }
     }
-    if (meta->artist[0]) {
+    if (data->artist[0]) {
         // Artist line (smaller font)
-        UI_truncateText(Fonts_getSmall(), meta->artist, truncated, max_w_full, 0);
+        UI_truncateText(Fonts_getSmall(), data->artist, truncated, max_w_full, 0);
         SDL_Surface* artist_surf = TTF_RenderUTF8_Blended(
             Fonts_getSmall(), truncated, Theme_getColor(THEME_ROLE_SECONDARY, false));
         if (artist_surf) {
@@ -249,8 +257,8 @@ void render_radio_playing(SDL_Surface* screen, int show_setting, int station_ind
     }
 
     // Show slogan if no title/artist available
-    if (!meta->title[0] && !meta->artist[0] && current_station && current_station->slogan[0]) {
-        UI_truncateText(Fonts_getAlbum(), current_station->slogan, truncated, max_w_full, 0);
+    if (!data->title[0] && !data->artist[0] && data->slogan[0]) {
+        UI_truncateText(Fonts_getAlbum(), data->slogan, truncated, max_w_full, 0);
         SDL_Surface* slogan_surf = TTF_RenderUTF8_Blended(
             Fonts_getAlbum(), truncated, Theme_getColor(THEME_ROLE_SECONDARY, false));
         if (slogan_surf) {
@@ -269,7 +277,7 @@ void render_radio_playing(SDL_Surface* screen, int show_setting, int station_ind
     int spec_h = SCALE1(50);
     int vis_y = hh - chip_footer_height(TTF_FontHeight(Fonts_getSmall())) - spec_h;
 
-    Spectrum_setPosition(SCALE1(PADDING), vis_y, hw - SCALE1(PADDING * 2), spec_h);
+    set_spectrum_box(SCALE1(PADDING), vis_y, hw - SCALE1(PADDING * 2), spec_h);
 
     // === THE ROW OF THE STATE ===
     // The row holds one line of text at the foot of the screen, and the buffer
@@ -291,15 +299,15 @@ void render_radio_playing(SDL_Surface* screen, int show_setting, int station_ind
     status_y = row_y;
     status_position_set = true;
 
-    track_shown = sound_is_running();
+    track_shown = sound_is_running(data);
     if (track_shown) {
         SDL_FillRect(screen, &track, Theme_getPackedColor(THEME_ROLE_PROGRESS_TRACK, false));
     }
 
     // Error message (displayed prominently if in error state)
-    if (state == RADIO_STATE_ERROR) {
+    if (data->state == RADIO_STATE_ERROR && data->error[0]) {
         SDL_Surface* err_text = TTF_RenderUTF8_Blended(
-            Fonts_getSmall(), Radio_getError(), Theme_getColor(THEME_ROLE_STATUS_ERROR, false));
+            Fonts_getSmall(), data->error, Theme_getColor(THEME_ROLE_STATUS_ERROR, false));
         if (err_text) {
             SDL_Rect err_at = {
                 .x = SCALE1(PADDING),
@@ -322,17 +330,16 @@ static void free_status_surface(void) {
 // Builds the row of the state into the cached surface where a value of the
 // row changed. Returns true where the surface changed, thus the caller knows
 // that the status layer must paint again.
-static bool build_status_surface(void) {
+static bool build_status_surface(const RadioPlayingData* data) {
     if (!status_position_set) return false;
 
-    RadioState state = Radio_getState();
-    const RadioMetadata* meta = Radio_getMetadata();
-    int current_bitrate = meta ? meta->bitrate : 0;
+    RadioState state = data->state;
+    int current_bitrate = data->bitrate_kbps;
 
     // A station that waits for its stream connects, whatever the state of the
     // radio says: the stream of the station that went is down, and the stream of
     // this one has not started.
-    bool waiting_to_start = radio_ui_waiting_to_start;
+    bool waiting_to_start = data->waiting_to_start;
 
     // A station that the user stopped keeps its row, thus the screen still says
     // which station waits and at what rate. A stop with no bitrate has nothing to
@@ -347,7 +354,7 @@ static bool build_status_surface(void) {
 
     // Show "buffering" only during initial connect or actual rebuffer (low buffer).
     // Once buffer is healthy, show "streaming" even if state is still BUFFERING.
-    bool low_buffer = Radio_getBufferLevel() < 0.5f;
+    bool low_buffer = data->buffer_level < 0.5f;
 
     if (status_surface && waiting_to_start == status_last_waiting &&
         state == status_last_state && current_bitrate == status_last_bitrate &&
@@ -442,19 +449,19 @@ static void paint_status_layer(void) {
 }
 
 // The width of the fill of the buffer bar, and 0 where the bar does not draw
-static int fill_width(void) {
-    if (!status_position_set || !sound_is_running()) return 0;
-    int w = (int)(track.w * Radio_getBufferLevel());
+static int fill_width(const RadioPlayingData* data) {
+    if (!status_position_set || !sound_is_running(data)) return 0;
+    int w = (int)(track.w * data->buffer_level);
     if (w > track.w) w = track.w;
     return w < 0 ? 0 : w;
 }
 
 // The animation layer: the spectrum, and the fill of the buffer bar
-static void paint_animation_layer(void) {
+static void paint_animation_layer(const RadioPlayingData* data) {
     UiLayer_clear(UI_LAYER_ANIMATION);
-    if (Spectrum_isShowing()) Spectrum_paint(UI_LAYER_ANIMATION);
+    paint_spectrum(&data->spectrum);
 
-    int w = fill_width();
+    int w = fill_width(data);
     fill_shown_w = w;
     if (w <= 0) return;
     SDL_Surface* fill = SDL_CreateRGBSurfaceWithFormat(0, w, track.h, 32, SDL_PIXELFORMAT_ARGB8888);
@@ -464,33 +471,26 @@ static void paint_animation_layer(void) {
     SDL_FreeSurface(fill);
 }
 
-void RadioPlaying_paintLayers(void) {
+void RadioPlaying_paintLayers(const RadioPlayingData* data) {
     // The screen keeps the selection layer clear
     UiLayer_clear(UI_LAYER_SELECTION);
-    build_status_surface();
+    build_status_surface(data);
     paint_status_layer();
-    paint_animation_layer();
+    paint_animation_layer(data);
 }
 
-bool RadioPlaying_frame(bool surface_renders) {
+bool RadioPlaying_frame(const RadioPlayingData* data, bool surface_renders) {
     // The track of the bar comes and goes with the state, on the surface
-    bool needs_surface = status_position_set && sound_is_running() != track_shown;
+    bool needs_surface = status_position_set && sound_is_running(data) != track_shown;
 
     // A change of the row reaches the layer in this frame
-    bool repaint_status = build_status_surface();
+    bool repaint_status = build_status_surface(data);
 
     // The bars move on each frame while they draw, and the frame after the
     // last one takes them away. A spectrum that draws nothing needs neither.
-    bool repaint_animation = false;
-    if (Spectrum_needsRefresh()) {
-        Spectrum_update();
-        static bool was_showing = false;
-        bool showing = Spectrum_isShowing();
-        if (showing || was_showing) repaint_animation = true;
-        was_showing = showing;
-    }
+    bool repaint_animation = data->spectrum.visible || spectrum_shown;
     // The fill follows the buffer, without the surface
-    if (fill_width() != fill_shown_w) repaint_animation = true;
+    if (fill_width(data) != fill_shown_w) repaint_animation = true;
 
     if (layers_stale) {
         repaint_status = repaint_animation = true;
@@ -499,7 +499,7 @@ bool RadioPlaying_frame(bool surface_renders) {
 
     if (surface_renders) return needs_surface;
     if (repaint_status)    paint_status_layer();
-    if (repaint_animation) paint_animation_layer();
+    if (repaint_animation) paint_animation_layer(data);
     return needs_surface;
 }
 
@@ -508,8 +508,10 @@ void RadioPlaying_invalidate(void) {
 }
 
 void RadioPlaying_leave(void) {
+    free_spectrum_surface();
     UiLayer_clear(UI_LAYER_STATUS);
     UiLayer_clear(UI_LAYER_ANIMATION);
+    spectrum_shown = false;
     status_position_set = false;
     track_shown = false;
     fill_shown_w = -1;

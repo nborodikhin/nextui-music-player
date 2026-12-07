@@ -42,8 +42,8 @@ int Lyrics_currentIndex(int position_ms);
 // Returns the count of loaded lines, and 0 where none are loaded.
 int Lyrics_lineCount(void);
 
-// Returns the text of the line at `index`, or NULL outside the loaded lines.
-const char* Lyrics_lineText(int index);
+// Returns the loaded lines, as many as `Lyrics_lineCount()` gives.
+const LyricLine* Lyrics_lines(void);
 
 // Check if lyrics are available for the current track
 bool Lyrics_isAvailable(void);
