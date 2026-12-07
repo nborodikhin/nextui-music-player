@@ -241,7 +241,7 @@ LOCAL_SRC = \
     ui/playlists_page.cpp ui/playlist_detail_page.cpp ui/downloader_page.cpp ui/downloader_results_page.cpp ui/downloader_queue_page.cpp \
     ui/main_menu_page.cpp \
     ui/view/ui_view.cpp ui/view/ui_layout_context.cpp ui/view/ui_compositor.cpp \
-    ui/view/text_view.cpp ui/view/title_text_view.cpp ui/view/list_row_view.cpp ui/view/list_section_header_view.cpp ui/view/rich_list_row_view.cpp ui/view/list_view.cpp \
+    ui/view/text_view.cpp ui/view/title_text_view.cpp ui/view/list_row_view.cpp ui/view/list_section_header_view.cpp ui/view/rich_list_row_view.cpp ui/view/rounded_rect.cpp ui/view/list_view.cpp \
     ui/view/scroll_indicator_view.cpp ui/view/scroll_view.cpp ui/view/scrollbar_view.cpp ui/view/vertical_layout.cpp ui/view/platform_group_view.cpp ui/view/status_group_view.cpp \
     ui/view/button_hints_view.cpp ui/view/list_screen_view.cpp ui/view/screen_view.cpp ui/view/box_view.cpp \
     ui/view/dialog_view.cpp ui/view/list_dialog_view.cpp ui/view/multiline_text_view.cpp ui/view/snapshot_view.cpp ui/view/bitmap_view.cpp ui/view/progress_bar_view.cpp ui/view/download_progress_view.cpp ui/view/empty_state_view.cpp ui/view/icon_view.cpp \

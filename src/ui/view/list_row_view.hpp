@@ -25,7 +25,11 @@
  */
 class ListRowView : public ListItemView {
 public:
-    /** The text takes `font`. A row of a list screen takes the default. */
+    /**
+     * The text takes `font`. A row of a list screen takes the default. A row of another font has
+     * the proportions of a row of the default font: the height and the padding of the selection
+     * pill grow or shrink with the capital letters of the font.
+     */
     explicit ListRowView(TTF_Font* font = Fonts_getLarge());
 
     /** Returns: true when the text changed */
@@ -62,6 +66,8 @@ private:
     TextView shortText;
     TextView longText;
     std::shared_ptr<UiView> rightView;
+    int rowHeight;
+    int padding;
     bool selected  = false;
     bool dirty     = true;
     /** The owner started the scroll and did not stop it */
