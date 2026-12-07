@@ -50,7 +50,7 @@ public:
     }
 
     std::shared_ptr<ListItemView> getView(int index) override {
-        auto row                     = std::make_shared<ListRowView>(Fonts_getMedium());
+        auto row                     = std::make_shared<ListRowView>(Fonts_getSmall());
         const PlaylistInfo* playlist = getPlaylist(index);
         row->setText(playlist ? std::string(playlist->name) + " (" + std::to_string(playlist->track_count) + ")"
                               : "+ New Playlist");

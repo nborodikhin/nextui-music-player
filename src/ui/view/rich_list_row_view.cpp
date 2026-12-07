@@ -4,6 +4,7 @@
 #include <cmath>
 #include <utility>
 
+#include "ui/view/rounded_rect.hpp"
 #include "ui_theme.h"
 
 // The NextUI headers declare C functions and have no guard of their own
@@ -13,26 +14,6 @@ extern "C" {
 }
 
 namespace {
-
-void drawRoundedRect(SDL_Surface* surface, int x, int y, int w, int h, uint32_t packedColor) {
-    if (w <= 0 || h <= 0) return;
-    int r = h / 3;
-    if (r > w / 2) r = w / 2;
-    if (h - 2 * r > 0) {
-        SDL_Rect body = {x, y + r, w, h - 2 * r};
-        SDL_FillRect(surface, &body, packedColor);
-    }
-    for (int dy = 0; dy < r; dy++) {
-        const int yd    = r - dy;
-        const int inset = r - static_cast<int>(std::sqrt(static_cast<float>(r * r - yd * yd)));
-        const int rowW  = w - 2 * inset;
-        if (rowW <= 0) continue;
-        SDL_Rect topRow    = {x + inset, y + dy, rowW, 1};
-        SDL_Rect bottomRow = {x + inset, y + h - 1 - dy, rowW, 1};
-        SDL_FillRect(surface, &topRow, packedColor);
-        SDL_FillRect(surface, &bottomRow, packedColor);
-    }
-}
 
 void drawFilledCircle(SDL_Surface* surface, const SDL_Rect& rect, uint32_t packedColor) {
     const int d = std::min(rect.w, rect.h);
@@ -190,12 +171,11 @@ void RichListRowView::draw(UiDrawContext& context) {
         if (bandWidth > 0) {
             SDL_Rect band = {0, 0, bandWidth, pillHeight};
             context.setContentRect(band);
-            drawRoundedRect(surface, 0, 0, bandWidth, pillHeight,
-                            Theme_getPackedColor(THEME_ROLE_BAND_BACKGROUND, false));
+            fillRoundedRect(surface, band, pillHeight / 3, Theme_getPackedColor(THEME_ROLE_BAND_BACKGROUND, false));
         } else {
             context.setContentRect(SDL_Rect{0, 0, pillWidth, pillHeight});
         }
-        drawRoundedRect(surface, 0, 0, pillWidth, pillHeight,
+        fillRoundedRect(surface, SDL_Rect{0, 0, pillWidth, pillHeight}, pillHeight / 3,
                         Theme_getPackedColor(THEME_ROLE_PAGE_BACKGROUND, true));
     }
     if (thumbRect.w > 0 && thumbRect.h > 0) {

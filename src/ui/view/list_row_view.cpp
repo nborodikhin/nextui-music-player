@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "ui/view/rounded_rect.hpp"
 #include "ui_fonts.h"
 #include "ui_theme.h"
 
@@ -12,7 +13,24 @@ extern "C" {
 #include "api.h"
 }
 
-ListRowView::ListRowView(TTF_Font* font) : shortText(font, true), longText(font, false) {
+namespace {
+
+/**
+ * Returns `size`, a size for the default font, in proportion to the capital letters of `font`.
+ * Thus a row of a smaller font has the proportions of a row of the default font.
+ */
+int scaleToFont(TTF_Font* font, int size) {
+    const int defaultCapHeight = Fonts_getMetric(Fonts_getLarge(), FONT_METRIC_CAP_HEIGHT);
+    const int capHeight        = Fonts_getMetric(font, FONT_METRIC_CAP_HEIGHT);
+    if (font == Fonts_getLarge() || defaultCapHeight <= 0 || capHeight <= 0) return size;
+    return size * capHeight / defaultCapHeight;
+}
+
+}  // namespace
+
+ListRowView::ListRowView(TTF_Font* font)
+    : shortText(font, true), longText(font, false), rowHeight(scaleToFont(font, SCALE1(PILL_SIZE))),
+      padding(scaleToFont(font, SCALE1(BUTTON_PADDING))) {
     icon.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
     shortText.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
     longText.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
@@ -49,9 +67,8 @@ void ListRowView::setRightView(std::shared_ptr<UiView> view) {
 }
 
 void ListRowView::layout(UiLayoutContext& context) {
-    // A row is as high as a selection pill
-    const UiSize size       = {context.getMaxSize().w, std::min(context.getMaxSize().h, SCALE1(PILL_SIZE))};
-    const int padding   = SCALE1(BUTTON_PADDING);
+    // A row is as high as its selection pill
+    const UiSize size       = {context.getMaxSize().w, std::min(context.getMaxSize().h, rowHeight)};
     const int iconSize  = SCALE1(24);
     const int iconSpace = hasIcon ? iconSize + SCALE1(6) : 0;
     SDL_Rect textRect   = {padding + iconSpace, 0, size.w - padding * 2 - iconSpace, size.h};
@@ -96,19 +113,14 @@ void ListRowView::layout(UiLayoutContext& context) {
 void ListRowView::draw(UiDrawContext& context) {
     dirty = false;
     if (!selected) return;
-    SDL_Rect pill = {0, 0, pillWidth, pillHeight};
+    const SDL_Rect pill = {0, 0, pillWidth, pillHeight};
     if (bandWidth > 0) {
-        SDL_Rect band = {0, 0, bandWidth, pillHeight};
+        const SDL_Rect band = {0, 0, bandWidth, pillHeight};
         context.setContentRect(band);
-        // The fill argument marks a pill with no separate center color
-        //noinspection HardcodedColor
-        GFX_blitPillColor(ASSET_WHITE_PILL, context.getSurface(), &band,
-                          Theme_getPackedColor(THEME_ROLE_BAND_BACKGROUND, false), RGB_WHITE);
+        fillRoundedRect(context.getSurface(), band, pillHeight / 2,
+                        Theme_getPackedColor(THEME_ROLE_BAND_BACKGROUND, false));
     } else {
         context.setContentRect(pill);
     }
-    // The fill argument marks a pill with no separate center color
-    //noinspection HardcodedColor
-    GFX_blitPillColor(ASSET_WHITE_PILL, context.getSurface(), &pill,
-                      Theme_getPackedColor(THEME_ROLE_PAGE_BACKGROUND, true), RGB_WHITE);
+    fillRoundedRect(context.getSurface(), pill, pillHeight / 2, Theme_getPackedColor(THEME_ROLE_PAGE_BACKGROUND, true));
 }
