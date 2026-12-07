@@ -23,8 +23,6 @@ extern "C" {
 // UI modules
 #include "ui_fonts.h"
 #include "keyboard_map.h"
-#include "keyboard.h"
-#include "ui_keyboard.h"
 #include "ui_icons.h"
 #include "ui_theme.h"
 #include "toast.h"
@@ -187,7 +185,6 @@ int main(int argc, char* argv[]) {
     WIFI_init();
     psa_crypto_init();
     ScopedInit icons{Icons_init, Icons_quit};
-    ScopedInit keyboard{Keyboard_init, UIKeyboard_quit};
 
     signal(SIGINT, sigHandler);
     signal(SIGTERM, sigHandler);

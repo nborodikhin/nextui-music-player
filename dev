@@ -41,6 +41,7 @@ PAK_NAME = "Music Player.pak"
 REMOTE_ROOT = "/mnt/SDCARD/Tools"
 REMOTE_USERDATA = "/mnt/SDCARD/.userdata/shared/music-player"
 RESTART_FLAG = "/tmp/nextui-music-player.restart"
+EXTRA_ARGS_FILE = "/tmp/nextui-music-player.args"
 MANIFEST = ROOT / "dist.manifest"
 DEPS_MANIFEST = ROOT / "deps.json"
 PIN_FILE_NAME = ".music-player-pinned-version"
@@ -2337,7 +2338,29 @@ def install_full(device, package, delete):
     )
 
 
-def run_on_device(device):
+def push_extra_args(device, app_args):
+    if not app_args:
+        return
+    with tempfile.TemporaryDirectory(prefix="music-player-args-") as temp_dir:
+        args_file = Path(temp_dir) / "args"
+        args_file.write_text("\n".join(app_args) + "\n", encoding="utf-8")
+        adb(device, "push", str(args_file), EXTRA_ARGS_FILE)
+
+
+def install_launcher(device):
+    destination = remote_pak_path(device.platform) + "/launch.sh"
+    adb(device, "push", str(ROOT / "launch.sh"), destination)
+    adb_shell(device, "chmod", "+x", destination)
+
+
+def run_on_device(device, app_args=None, launcher_installed=False):
+    if app_args:
+        if not launcher_installed:
+            install_launcher(device)
+        push_extra_args(device, app_args)
+        stop_player(device, restart=False)
+        launch_from_nextui(device)
+        return
     if stop_player(device, restart=True):
         return
     launch_from_nextui(device)
@@ -3170,8 +3193,8 @@ def command_install_or_run(args, should_run):
 
     has_desktop = any(platform_for_alias(target) == "desktop" for target in targets)
     app_args = getattr(args, "app_args", None) or []
-    if app_args and not has_desktop:
-        raise DevError("arguments after '--' go to the desktop app; add the desktop target")
+    if app_args and not should_run:
+        raise DevError("arguments after '--' apply to run only")
     sdcard = getattr(args, "sdcard", None)
     template = getattr(args, "sdcard_template", None)
     if (sdcard is not None or template is not None) and not has_desktop:
@@ -3221,7 +3244,7 @@ def command_install_or_run(args, should_run):
                     else:
                         install_binary(device)
                     if should_run:
-                        run_on_device(device)
+                        run_on_device(device, app_args, launcher_installed=package is not None)
                 except DevError as error:
                     failures.append(str(error))
 
@@ -3634,7 +3657,7 @@ def create_parser():
         description="build, install, and run",
         usage=(
             "%(prog)s target [pak.zip] [-h] [--docker | --podman] "
-            "[--full] [--delete] [--delete-data] [-f]\n"
+            "[--full] [--delete] [--delete-data] [-f] [-- app-argument ...]\n"
             "       %(prog)s desktop [-h] [--headless] [--sdcard dir "
             "[--sdcard-template dir]] [-- app-argument ...]"
         ),
@@ -4005,11 +4028,9 @@ def create_parser():
 
 
 def split_app_args(argv):
-    """Take the arguments for the desktop app that follow a "--" of a run command.
+    """Take the arguments for the app that follow a "--" of a run command.
 
-    Gives the arguments for dev and the arguments for the app. Only the run
-    command has this form, because only the desktop target starts a local
-    process that can accept them.
+    Gives the arguments for dev and the arguments for the app.
     """
     argv = list(argv)
     if argv[:1] != ["run"] or "--" not in argv:

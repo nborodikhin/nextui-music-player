@@ -34,6 +34,7 @@ cat "$CPU_FREQ/cpuinfo_max_freq" > "$CPU_FREQ/scaling_max_freq"
 # Restart hook: if the flag file is present when the app exits, launch it again.
 # Used to bring the app back up after a self-update, and by ./dev install --run.
 RESTART_FLAG_FILE=/tmp/nextui-music-player.restart
+EXTRA_ARGS_FILE=/tmp/nextui-music-player.args
 
 LOG_FILE="$LOGS_PATH/music-player.txt"
 
@@ -48,8 +49,15 @@ rotate_logs() {
 
 while :; do
 	rm -f "$RESTART_FLAG_FILE"
+	set --
+	if [ -f "$EXTRA_ARGS_FILE" ]; then
+		while IFS= read -r arg || [ -n "$arg" ]; do
+			set -- "$@" "$arg"
+		done < "$EXTRA_ARGS_FILE"
+		rm -f "$EXTRA_ARGS_FILE"
+	fi
 	rotate_logs
-	"$DIR/bin/$PLATFORM/musicplayer.elf" > "$LOG_FILE" 2>&1
+	"$DIR/bin/$PLATFORM/musicplayer.elf" "$@" > "$LOG_FILE" 2>&1
 
 	[ -e "$RESTART_FLAG_FILE" ] || break
 done
