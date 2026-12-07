@@ -263,10 +263,20 @@ TEST(nothing_leads_to_a_spacer) {
     CHECK(spacers == 2);
 }
 
+TEST(pair_count_rejects_malformed_pairs) {
+    CHECK(KeyboardMap_pairCount("aA") == 1);
+    CHECK(KeyboardMap_pairCount("aAáÁ") == 2);
+    CHECK(KeyboardMap_pairCount("aAb") == -1);
+    CHECK(KeyboardMap_pairCount("a") == -1);
+    CHECK(KeyboardMap_pairCount("") == -1);
+    CHECK(KeyboardMap_pairCount(NULL) == -1);
+}
+
 int main(void) {
     // The keyboard is what _prepare() builds; nothing can be read before it runs
-    KeyboardMap_prepare(supports_all, NULL);
+    CHECK(KeyboardMap_prepare(supports_all, NULL));
 
+    RUN(pair_count_rejects_malformed_pairs);
     RUN(every_char_reads_back);
     RUN(char_indexing);
     RUN(layout_inherits_from_base);

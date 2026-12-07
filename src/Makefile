@@ -229,7 +229,7 @@ LOCAL_SRC = \
     list_nav.c list_nav_pad.c mp3_seek.c seek_scan.c toast.c toast_state.c screen_title.c stopwatch.cpp error.cpp podcast_episode_layout.c \
     ui_fonts.c ui_icons.c ui_utils.c browser.c ui_album_art.c \
     ui_main.c ui_podcast.c \
-    ui_keyboard.c ui_theme.c \
+    ui_theme.c \
     ui_theme_utils.c keyboard_map.c utf8.c id3.c icy.c \
     spectrum.c \
     spectrum_ceiling.c \
@@ -244,7 +244,7 @@ LOCAL_SRC = \
     ui/view/text_view.cpp ui/view/title_text_view.cpp ui/view/list_row_view.cpp ui/view/list_section_header_view.cpp ui/view/rich_list_row_view.cpp ui/view/rounded_rect.cpp ui/view/list_view.cpp \
     ui/view/scroll_indicator_view.cpp ui/view/scroll_view.cpp ui/view/scrollbar_view.cpp ui/view/vertical_layout.cpp ui/view/platform_group_view.cpp ui/view/status_group_view.cpp \
     ui/view/button_hints_view.cpp ui/view/list_screen_view.cpp ui/view/screen_view.cpp ui/view/box_view.cpp \
-    ui/view/dialog_view.cpp ui/view/list_dialog_view.cpp ui/view/multiline_text_view.cpp ui/view/snapshot_view.cpp ui/view/bitmap_view.cpp ui/view/progress_bar_view.cpp ui/view/download_progress_view.cpp ui/view/empty_state_view.cpp ui/view/icon_view.cpp \
+    ui/view/dialog_view.cpp ui/view/list_dialog_view.cpp ui/view/multiline_text_view.cpp ui/view/snapshot_view.cpp ui/view/bitmap_view.cpp ui/view/surface_view.cpp ui/view/progress_bar_view.cpp ui/view/download_progress_view.cpp ui/view/empty_state_view.cpp ui/view/icon_view.cpp \
     audio/kiss_fft.c audio/kiss_fftr.c audio/sonic.c \
     include/yxml/yxml.c \
     include/parson/parson.c

@@ -83,6 +83,10 @@ void KeyboardMap_quit(void);
 
 const Keyboard* KeyboardMap_get(void);
 
+// Returns the number of character pairs in `pairs`, or -1 when `pairs` is NULL,
+// empty, or has an unpaired or invalid UTF-8 character.
+int KeyboardMap_pairCount(const char* pairs);
+
 // Number of characters a key produces - includes primary character and alternatives.
 // Zero for a key that types nothing.
 int KeyboardMap_charCount(const KeyboardLayout* layout, const Key* key);
