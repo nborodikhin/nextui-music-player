@@ -38,6 +38,7 @@
 #include "ui/database_error_page.hpp"
 #include "ui/file_browser_page.hpp"
 #include "ui/quit_dialog_page.hpp"
+#include "ui/page/list_page_controller.hpp"
 #include "ui/page/page_stack.hpp"
 #include "ui/view/dialog_view.hpp"
 #include "ui/page/page_context.hpp"
@@ -1090,7 +1091,7 @@ TEST(test_page_needs_the_layout_after_a_data_change) {
     CHECK(!list.pageForward());
     f.frame(list, kList);
     CHECK(list.pageForward());
-    CHECK_EQ_INT(list.getSelectedIndex(), 3);
+    CHECK_EQ_INT(list.getSelectedIndex(), 2);
     CHECK(list.pageBackward());
     CHECK_EQ_INT(list.getSelectedIndex(), 0);
 }
@@ -1124,19 +1125,26 @@ struct PagingList {
     }
 };
 
-TEST(test_right_moves_one_page) {
-    PagingList p(20, 5, 2);
+TEST(test_right_goes_to_the_last_row_of_the_window) {
+    PagingList p(20, 11, 8);
     CHECK(p.list.pageForward());
     p.frame();
-    p.checkWindow(6, 11, 8);
+    p.checkWindow(6, 11, 11);
+}
+
+TEST(test_right_moves_one_page) {
+    PagingList p(20, 5, 5);
+    CHECK(p.list.pageForward());
+    p.frame();
+    p.checkWindow(6, 11, 11);
 }
 
 TEST(test_right_shows_the_last_row) {
-    PagingList p(15, 11, 8);
-    p.checkWindow(6, 11, 8);
+    PagingList p(15, 11, 11);
+    p.checkWindow(6, 11, 11);
     CHECK(p.list.pageForward());
     p.frame();
-    p.checkWindow(9, 14, 11);
+    p.checkWindow(9, 14, 14);
 }
 
 TEST(test_right_when_the_last_row_shows_selects_it) {
@@ -1147,18 +1155,42 @@ TEST(test_right_when_the_last_row_shows_selects_it) {
     CHECK(!p.list.pageForward());
 }
 
-TEST(test_left_moves_one_page) {
+TEST(test_left_goes_to_the_first_row_of_the_window) {
     PagingList p(20, 11, 8);
     CHECK(p.list.pageBackward());
     p.frame();
-    p.checkWindow(0, 5, 2);
+    p.checkWindow(6, 11, 6);
+}
+
+TEST(test_left_moves_one_page) {
+    PagingList p(20, 11, 6);
+    CHECK(p.list.pageBackward());
+    p.frame();
+    p.checkWindow(0, 5, 0);
 }
 
 TEST(test_left_shows_the_first_row) {
-    PagingList p(20, 8, 7);
+    PagingList p(20, 8, 3);
+    p.checkWindow(3, 8, 3);
     CHECK(p.list.pageBackward());
     p.frame();
-    p.checkWindow(0, 5, 4);
+    p.checkWindow(0, 5, 0);
+}
+
+TEST(test_right_skips_a_non_selectable_last_row_of_the_window) {
+    Fixture f;
+    TestAdapter adapter;
+    for (int id = 1; id <= 20; id++) adapter.ids.push_back(id);
+    adapter.selectable    = std::vector<bool>(20, true);
+    adapter.selectable[5] = false;
+    ListView list;
+    list.setAdapter(adapter);
+    list.setSelectedIndex(2);
+    f.frame(list, kPage);
+    CHECK(list.pageForward());
+    f.frame(list, kPage);
+    CHECK_EQ_INT(list.getFirstVisibleIndex(), 0);
+    CHECK_EQ_INT(list.getSelectedIndex(), 4);
 }
 
 TEST(test_left_when_the_first_row_shows_selects_it) {
@@ -1195,14 +1227,17 @@ TEST(test_page_on_a_list_shorter_than_the_page) {
     p.checkWindow(0, 3, 0);
 }
 
-TEST(test_right_on_rows_of_different_heights_selects_the_row_that_covers_the_cursor) {
+TEST(test_right_on_rows_of_different_heights_selects_the_last_row) {
     PagingList p(7, 5, 2, {10, 10, 10, 10, 10, 10, 60});
+    CHECK(p.list.pageForward());
+    p.frame();
+    p.checkWindow(0, 5, 5);
     CHECK(p.list.pageForward());
     p.frame();
     p.checkWindow(6, 6, 6);
 }
 
-TEST(test_left_on_rows_of_different_heights_selects_the_row_that_covers_the_cursor) {
+TEST(test_left_on_rows_of_different_heights_selects_the_first_row) {
     PagingList p(8, 6, 6, {10, 10, 10, 10, 10, 10, 60, 10});
     p.checkWindow(6, 6, 6);
     CHECK(p.list.pageBackward());
@@ -1210,12 +1245,11 @@ TEST(test_left_on_rows_of_different_heights_selects_the_row_that_covers_the_curs
     p.checkWindow(0, 5, 0);
 }
 
-TEST(test_right_keeps_the_cursor_under_a_taller_row) {
-    // The cursor top is at 20. The new window has a row of 30 at the top, which covers it.
-    PagingList p(12, 5, 2, {10, 10, 10, 10, 10, 10, 30, 10, 10, 10, 10, 10});
+TEST(test_right_selects_the_last_row_of_a_window_with_a_taller_row) {
+    PagingList p(12, 5, 5, {10, 10, 10, 10, 10, 10, 30, 10, 10, 10, 10, 10});
     CHECK(p.list.pageForward());
     p.frame();
-    p.checkWindow(6, 9, 6);
+    p.checkWindow(6, 9, 9);
 }
 
 // The ids of the rows of the file browser
@@ -2084,11 +2118,12 @@ TEST(test_controls_help_ignores_start_with_a_volume_button) {
     CHECK(!pressClosesDialog(help, {Button::Start, Button::Minus}));
 }
 
-// The D-pad and the analog stick scroll Controls Help, thus they do not close it
+// The D-pad, the analog stick and the shoulder buttons scroll Controls Help, thus they do not close it
 TEST(test_controls_help_stays_open_on_a_direction) {
     using input::Button;
     const ControlsHelpPage help(HELP_MAIN_MENU);
-    for (Button button : {Button::DpadUp, Button::DpadDown, Button::DpadLeft, Button::DpadRight, Button::AnalogDown}) {
+    for (Button button : {Button::DpadUp, Button::DpadDown, Button::DpadLeft, Button::DpadRight, Button::AnalogDown,
+                          Button::L1, Button::L2, Button::L3, Button::R1, Button::R2, Button::R3}) {
         CHECK(!pressClosesDialog(help, {button}));
     }
 }
@@ -2102,7 +2137,8 @@ TEST(test_radio_help_closes_on_a_button_outside_the_directions) {
     CHECK(pressClosesDialog(help, {Button::Y}));
     CHECK(!pressClosesDialog(help, {Button::Plus, Button::Start}));
     CHECK(!pressClosesDialog(help, {Button::Start, Button::Minus}));
-    for (Button button : {Button::DpadUp, Button::DpadDown, Button::DpadLeft, Button::DpadRight, Button::AnalogDown}) {
+    for (Button button : {Button::DpadUp, Button::DpadDown, Button::DpadLeft, Button::DpadRight, Button::AnalogDown,
+                          Button::L1, Button::L2, Button::L3, Button::R1, Button::R2, Button::R3}) {
         CHECK(!pressClosesDialog(help, {button}));
     }
 }
@@ -2205,8 +2241,9 @@ TEST(test_database_error_page_closes_on_b) {
     const DatabaseErrorPage page{DbInitFailure{}};
     CHECK(pressClosesDialog(page, {Button::B}));
     for (Button button : {Button::A, Button::X, Button::Y, Button::Start, Button::Select, Button::L1,
-                          Button::R2, Button::Menu, Button::Minus, Button::DpadUp, Button::DpadDown,
-                          Button::DpadLeft, Button::DpadRight, Button::AnalogUp, Button::AnalogDown}) {
+                          Button::L2, Button::L3, Button::R1, Button::R2, Button::R3, Button::Menu,
+                          Button::Minus, Button::DpadUp, Button::DpadDown, Button::DpadLeft,
+                          Button::DpadRight, Button::AnalogUp, Button::AnalogDown}) {
         CHECK(!pressClosesDialog(page, {button}));
     }
 }
@@ -2260,6 +2297,8 @@ TEST(test_database_error_page_scrolls_a_long_text) {
     frame();
     press(Button::DpadDown);
     CHECK(!stack.isDone());
+    press(Button::R1);
+    CHECK(!stack.isDone());
     press(Button::B);
     CHECK(stack.isDone());
     stack.closeAll();
@@ -2290,6 +2329,8 @@ TEST(test_database_error_page_stays_open_on_down_with_a_text_that_fits) {
     };
     frame();
     press(Button::DpadDown);
+    CHECK(!stack.isDone());
+    press(Button::L1);
     CHECK(!stack.isDone());
     press(Button::B);
     CHECK(stack.isDone());
@@ -2669,6 +2710,69 @@ TEST(test_dialog_scrolls_its_text_on_the_dpad_and_the_stick) {
     CHECK(!dialog.handleButton(makePress(input::Button::A)));
 }
 
+TEST(test_dialog_pages_its_text_on_the_shoulder_buttons) {
+    Fixture f(kBigW, kBigH);
+    DialogView dialog(kDialogW, DialogView::Alignment::Left, Fonts_getSmall(), Fonts_getSmall());
+    MultilineTextView message(Fonts_getSmall());
+    message.setText(makeLines(100));
+    dialog.setContent(&message);
+    f.frame(dialog, kWholeBig);
+    const int top   = screenRectOf(layoutOnly(f, dialog, kWholeBig), message).y;
+    const auto at   = [&] { return screenRectOf(layoutOnly(f, dialog, kWholeBig), message).y; };
+    const int shown = getDialogChild(layoutOnly(f, dialog, kWholeBig), 2).getScreenRect().h;
+
+    CHECK(dialog.handleButton(makePress(input::Button::R1)));
+    CHECK_EQ_INT(at(), top - shown);
+    CHECK(dialog.handleButton(makePress(input::Button::R2)));
+    CHECK_EQ_INT(at(), top - 2 * shown);
+    CHECK(dialog.handleButton(makePress(input::Button::R3)));
+    CHECK_EQ_INT(at(), top - 3 * shown);
+    CHECK(dialog.handleButton(makePress(input::Button::L1)));
+    CHECK_EQ_INT(at(), top - 2 * shown);
+    CHECK(dialog.handleButton(makePress(input::Button::L2)));
+    CHECK_EQ_INT(at(), top - shown);
+    CHECK(dialog.handleButton(makePress(input::Button::L3)));
+    CHECK_EQ_INT(at(), top);
+}
+
+TEST(test_scroll_view_pages_on_the_shoulder_buttons) {
+    Fixture f;
+    SizedView text(kTitleColor, UiSize{100, 100});
+    ScrollView scroll;
+    scroll.setContent(&text);
+    const SDL_Rect rect = {0, 0, 100, 40};
+    f.frame(scroll, rect);
+    CHECK(scroll.handleButton(makePress(input::Button::R1)));
+    CHECK_EQ_INT(scroll.getScrollExtent().offset, 40);
+    CHECK(scroll.handleButton(makePress(input::Button::R3)));
+    CHECK_EQ_INT(scroll.getScrollExtent().offset, 60);
+    CHECK(scroll.handleButton(makePress(input::Button::L2)));
+    CHECK_EQ_INT(scroll.getScrollExtent().offset, 20);
+    CHECK(scroll.handleButton(makePress(input::Button::L3)));
+    CHECK_EQ_INT(scroll.getScrollExtent().offset, 0);
+    CHECK(!scroll.handleButton(makePress(input::Button::A)));
+}
+
+/** Returns true when `requests` holds a repeat of each of the six shoulder buttons */
+bool repeatsShoulderButtons(std::span<const input::ButtonRequest> requests) {
+    using input::Button;
+    for (Button button : {Button::L1, Button::L2, Button::L3, Button::R1, Button::R2, Button::R3}) {
+        const bool found = std::ranges::any_of(requests, [&](const input::ButtonRequest& request) {
+            const auto* typedRequest = std::get_if<input::request::Repeat>(&request);
+            return typedRequest && typedRequest->button == button;
+        });
+        if (!found) return false;
+    }
+    return true;
+}
+
+// A held shoulder button repeats its page move
+TEST(test_views_that_page_repeat_the_shoulder_buttons) {
+    CHECK(repeatsShoulderButtons(DialogView::getButtonRequests()));
+    CHECK(repeatsShoulderButtons(ScrollView::getButtonRequests()));
+    CHECK(repeatsShoulderButtons(ListPageController::getButtonRequests()));
+}
+
 TEST(test_dialog_text_that_fits_does_not_move) {
     Fixture f(kBigW, kBigH);
     DialogView dialog(kDialogW, DialogView::Alignment::Left, Fonts_getSmall(), Fonts_getSmall());
@@ -2679,6 +2783,7 @@ TEST(test_dialog_text_that_fits_does_not_move) {
     const int top = screenRectOf(layoutOnly(f, dialog, kWholeBig), message).y;
     CHECK(dialog.handleButton(makePress(input::Button::DpadDown)));
     CHECK(dialog.handleButton(makePress(input::Button::DpadRight)));
+    CHECK(dialog.handleButton(makePress(input::Button::R1)));
     CHECK_EQ_INT(screenRectOf(layoutOnly(f, dialog, kWholeBig), message).y, top);
 }
 
@@ -2938,24 +3043,46 @@ TEST(test_clipped_leading_summary_shows_with_first_selectable_row) {
 TEST(test_page_move_skips_non_selectable_item_and_tall_non_selectable_window) {
     Fixture f;
     TestAdapter adapter;
-    // Window 0 (0..5): 6 items of 10px, cursor on row 2 (top=20)
+    // Window 0 (0..5): 6 items of 10px, cursor on row 5
     // Window 1 (6): single 60px non-selectable item (skipped by pageForward)
-    // Window 2 (7..10): header (30px, non-sel) + 3 rows of 10px -> cursor lands on row 8 (first sel covering or nearest)
+    // Window 2 (7..10): header (30px, non-sel) + 3 rows of 10px
     adapter.ids        = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
     adapter.heights    = {10, 10, 10, 10, 10, 10, 60, 30, 10, 10, 10};
     adapter.selectable = {true, true, true, true, true, true, false, false, true, true, true};
     ListView list;
     list.setAdapter(adapter);
-    list.setSelectedIndex(2);
+    list.setSelectedIndex(5);
     f.frame(list, kPage);
     CHECK(list.pageForward());
+    f.frame(list, kPage);
+    CHECK_EQ_INT(list.getFirstVisibleIndex(), 7);
+    CHECK_EQ_INT(list.getSelectedIndex(), 10);
+    CHECK(list.pageBackward());
     f.frame(list, kPage);
     CHECK_EQ_INT(list.getFirstVisibleIndex(), 7);
     CHECK_EQ_INT(list.getSelectedIndex(), 8);
     CHECK(list.pageBackward());
     f.frame(list, kPage);
     CHECK_EQ_INT(list.getFirstVisibleIndex(), 0);
-    CHECK_EQ_INT(list.getSelectedIndex(), 3);
+    CHECK_EQ_INT(list.getSelectedIndex(), 0);
+}
+
+TEST(test_left_to_the_first_row_of_the_window_keeps_a_leading_header_hidden) {
+    Fixture f;
+    TestAdapter adapter;
+    adapter.ids        = {1, 2, 3, 4, 5, 6};
+    adapter.heights    = {15, 30, 30, 30, 30, 30};
+    adapter.selectable = {false, true, true, true, true, true};
+    ListView list;
+    list.setAdapter(adapter);
+    list.setSelectedIndex(2);
+    f.frame(list, kPage);
+    CHECK_EQ_INT(list.getFirstVisibleIndex(), 1);
+    CHECK(list.pageBackward());
+    f.frame(list, kPage);
+    CHECK_EQ_INT(list.getFirstVisibleIndex(), 1);
+    CHECK_EQ_INT(list.getLastVisibleIndex(), 2);
+    CHECK_EQ_INT(list.getSelectedIndex(), 1);
 }
 
 TEST(test_left_paging_does_not_snap_back_to_leading_header) {
@@ -3170,18 +3297,21 @@ int main() {
     RUN(test_page_needs_the_layout_after_a_data_change);
     RUN(test_folder_and_file_with_one_database_id_have_different_row_ids);
     RUN(test_refresh_keeps_the_cursor_on_the_file_with_the_id_of_a_folder);
+    RUN(test_right_goes_to_the_last_row_of_the_window);
     RUN(test_right_moves_one_page);
     RUN(test_right_shows_the_last_row);
     RUN(test_right_when_the_last_row_shows_selects_it);
+    RUN(test_left_goes_to_the_first_row_of_the_window);
     RUN(test_left_moves_one_page);
     RUN(test_left_shows_the_first_row);
     RUN(test_left_when_the_first_row_shows_selects_it);
+    RUN(test_right_skips_a_non_selectable_last_row_of_the_window);
     RUN(test_page_on_a_list_shorter_than_the_page);
     RUN(test_centered_selection_goes_to_the_middle_of_the_list);
     RUN(test_centered_selection_does_not_scroll_past_an_end);
-    RUN(test_right_on_rows_of_different_heights_selects_the_row_that_covers_the_cursor);
-    RUN(test_left_on_rows_of_different_heights_selects_the_row_that_covers_the_cursor);
-    RUN(test_right_keeps_the_cursor_under_a_taller_row);
+    RUN(test_right_on_rows_of_different_heights_selects_the_last_row);
+    RUN(test_left_on_rows_of_different_heights_selects_the_first_row);
+    RUN(test_right_selects_the_last_row_of_a_window_with_a_taller_row);
     RUN(test_move_past_an_end_wraps_to_the_other_end);
     RUN(test_single_item_does_not_move);
     RUN(test_empty_list_gives_minus_one);
@@ -3204,6 +3334,9 @@ int main() {
     RUN(test_dialog_text_that_fits_has_equal_margins_and_no_scrollbar);
     RUN(test_dialog_text_that_does_not_fit_scrolls_with_a_scrollbar);
     RUN(test_dialog_scrolls_its_text_on_the_dpad_and_the_stick);
+    RUN(test_dialog_pages_its_text_on_the_shoulder_buttons);
+    RUN(test_scroll_view_pages_on_the_shoulder_buttons);
+    RUN(test_views_that_page_repeat_the_shoulder_buttons);
     RUN(test_dialog_text_that_fits_does_not_move);
     RUN(test_dialog_with_scrolling_content_shows_its_scrollbar);
     RUN(test_dialog_pages_give_the_earphone_buttons_to_the_playback);
@@ -3272,6 +3405,7 @@ int main() {
     RUN(test_summary_only_list_with_no_selectable_items_lays_out);
     RUN(test_clipped_leading_summary_shows_with_first_selectable_row);
     RUN(test_page_move_skips_non_selectable_item_and_tall_non_selectable_window);
+    RUN(test_left_to_the_first_row_of_the_window_keeps_a_leading_header_hidden);
     RUN(test_left_paging_does_not_snap_back_to_leading_header);
     RUN(test_list_remeasures_when_layout_size_changes);
     RUN(test_wrap_down_to_first_selectable_shows_leading_header_on_first_frame);

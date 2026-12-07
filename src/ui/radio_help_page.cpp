@@ -43,11 +43,11 @@ SpannedText buildHelpText() {
 
 /**
  * The buttons that close Radio Help when pressed. START closes it on a short press or a long
- * press, thus START with a volume button does not close it. The D-pad scrolls it.
+ * press, thus START with a volume button does not close it. The D-pad and the shoulder buttons
+ * scroll it.
  */
 constexpr uint32_t kHelpCloseButtons = getButtonBit(Button::A) | getButtonBit(Button::B) | getButtonBit(Button::X) |
                                        getButtonBit(Button::Y) | getButtonBit(Button::Select) |
-                                       getButtonBit(Button::L1) | getButtonBit(Button::R1) |
                                        getButtonBit(Button::Menu);
 
 class RadioHelpPageImpl final : public UiPageImpl<RadioHelpPage> {

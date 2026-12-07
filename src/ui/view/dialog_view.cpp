@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 
 #include "ui_fonts.h"
 #include "ui_theme.h"
@@ -16,7 +17,7 @@ using namespace input;
 
 namespace {
 
-constexpr std::array<ButtonRequest, 8> kRequests = {
+constexpr std::array<ButtonRequest, 14> kRequests = {
     request::Repeat{Button::DpadUp},
     request::Repeat{Button::DpadDown},
     request::Repeat{Button::DpadLeft},
@@ -25,6 +26,12 @@ constexpr std::array<ButtonRequest, 8> kRequests = {
     request::Repeat{Button::AnalogDown},
     request::Repeat{Button::AnalogLeft},
     request::Repeat{Button::AnalogRight},
+    request::Repeat{Button::L1},
+    request::Repeat{Button::L2},
+    request::Repeat{Button::L3},
+    request::Repeat{Button::R1},
+    request::Repeat{Button::R2},
+    request::Repeat{Button::R3},
 };
 
 /** Returns the height of a line of the text of a dialog, which is the move of UP and DOWN. */
@@ -86,14 +93,14 @@ std::span<const ButtonRequest> DialogView::getButtonRequests() {
 
 bool DialogView::handleButton(const ButtonEvent& event) {
     if (scrolling != &scrollView) return false;
+    const std::optional<Button> button = event.getSingleButton();
+    const int pagingStep               = button ? getPagingStep(*button) : 0;
     if (event.isSingleButton(Button::DpadUp) || event.isSingleButton(Button::AnalogUp)) {
         scrollView.scrollBy(-getLineHeight());
     } else if (event.isSingleButton(Button::DpadDown) || event.isSingleButton(Button::AnalogDown)) {
         scrollView.scrollBy(getLineHeight());
-    } else if (event.isSingleButton(Button::DpadLeft) || event.isSingleButton(Button::AnalogLeft)) {
-        scrollView.scrollPage(-1);
-    } else if (event.isSingleButton(Button::DpadRight) || event.isSingleButton(Button::AnalogRight)) {
-        scrollView.scrollPage(1);
+    } else if (pagingStep != 0) {
+        scrollView.scrollPage(pagingStep);
     } else {
         return false;
     }

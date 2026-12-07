@@ -10,7 +10,7 @@ using namespace input;
 
 namespace {
 
-constexpr std::array<ButtonRequest, 8> kRequests = {
+constexpr std::array<ButtonRequest, 14> kRequests = {
     request::Repeat{Button::DpadUp},
     request::Repeat{Button::DpadDown},
     request::Repeat{Button::DpadLeft},
@@ -19,6 +19,12 @@ constexpr std::array<ButtonRequest, 8> kRequests = {
     request::Repeat{Button::AnalogDown},
     request::Repeat{Button::AnalogLeft},
     request::Repeat{Button::AnalogRight},
+    request::Repeat{Button::L1},
+    request::Repeat{Button::L2},
+    request::Repeat{Button::L3},
+    request::Repeat{Button::R1},
+    request::Repeat{Button::R2},
+    request::Repeat{Button::R3},
 };
 
 /** Returns the button of a short press or a repeat. */
@@ -71,14 +77,20 @@ bool ListPageController::onButtonEvent(const ButtonEvent& event) {
         case Button::AnalogLeft:
         case Button::DpadRight:
         case Button::AnalogRight: {
-            const bool forward = *button == Button::DpadRight || *button == Button::AnalogRight;
+            const bool forward = getPagingStep(*button) > 0;
             const HorizontalDirection direction = forward ? HorizontalDirection::Right : HorizontalDirection::Left;
             const int position = list.getSelectedIndex();
             if (position >= 0 && listener.onLeftRight(position, direction, isRepeat)) return true;
             moved = forward ? list.pageForward() : list.pageBackward();
             break;
         }
-        default: return false;
+        default: {
+            // A shoulder button pages the list, also on a row that has its own action for LEFT and RIGHT
+            const int step = getPagingStep(*button);
+            if (step == 0) return false;
+            moved = step > 0 ? list.pageForward() : list.pageBackward();
+            break;
+        }
     }
     if (moved) showSelection();
     return true;
