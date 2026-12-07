@@ -1,7 +1,6 @@
 #include "ui/view/list_view.hpp"
 
 #include <algorithm>
-#include <cstdlib>
 #include <unordered_map>
 #include <utility>
 
@@ -126,11 +125,13 @@ int ListView::findNearestSelectable(int index, int preferredDirection) const {
     return -1;
 }
 
-bool ListView::windowHasSelectable(int first, int last) const {
-    for (int i = first; i <= last && i < getItemCount(); i++) {
-        if (items[static_cast<size_t>(i)].selectable) return true;
+int ListView::findEdgeSelectable(int first, int last, int direction) const {
+    last = std::min(last, getItemCount() - 1);
+    for (int i = first; i <= last; i++) {
+        const int index = direction > 0 ? last - (i - first) : i;
+        if (items[static_cast<size_t>(index)].selectable) return index;
     }
-    return false;
+    return -1;
 }
 
 bool ListView::moveForward() {
@@ -171,24 +172,21 @@ bool ListView::movePage(int direction) {
     const int lastSel  = findLastSelectable();
     if (firstSel < 0 || lastSel < 0) return false;
 
+    // The first press goes to the edge of the window, and the window does not move
+    const int windowEdge = findEdgeSelectable(firstVisible, lastVisible, direction);
+    if (windowEdge >= 0 && selected != windowEdge) {
+        keepPageWindow = true;
+        select(windowEdge);
+        return true;
+    }
+    if (direction > 0 ? lastVisible >= lastSel : firstVisible <= firstSel) return false;
+
     const int last = getItemCount() - 1;
-    if (direction > 0 && lastVisible >= lastSel) {
-        if (selected == lastSel) return false;
-        select(lastSel);
-        return true;
-    }
-    if (direction < 0 && firstVisible <= firstSel) {
-        if (selected == firstSel) return false;
-        select(firstSel);
-        return true;
-    }
+    int newFirst   = direction > 0 ? std::min(lastVisible + 1, findFirstFullyVisible(last, height))
+                                   : findFirstFullyVisible(std::max(0, firstVisible - 1), height);
+    int newLast    = findLastFullyVisible(newFirst, height);
 
-    const int cursorTop = getTop(selected) - scrollY;
-    int newFirst        = direction > 0 ? std::min(lastVisible + 1, findFirstFullyVisible(last, height))
-                                        : findFirstFullyVisible(std::max(0, firstVisible - 1), height);
-    int newLast         = findLastFullyVisible(newFirst, height);
-
-    while (!windowHasSelectable(newFirst, newLast)) {
+    while (findEdgeSelectable(newFirst, newLast, direction) < 0) {
         if (direction > 0) {
             if (newLast >= last) break;
             const int nextFirst = std::min(newLast + 1, findFirstFullyVisible(last, height));
@@ -203,7 +201,8 @@ bool ListView::movePage(int direction) {
         newLast = findLastFullyVisible(newFirst, height);
     }
 
-    if (!windowHasSelectable(newFirst, newLast)) {
+    const int target = findEdgeSelectable(newFirst, newLast, direction);
+    if (target < 0) {
         const int edge = direction > 0 ? lastSel : firstSel;
         if (selected == edge) return false;
         select(edge);
@@ -215,24 +214,6 @@ bool ListView::movePage(int direction) {
     scrollY        = getTop(newFirst);
     clippedMode    = false;
     keepPageWindow = true;
-
-    const int windowTop = scrollY;
-    int target          = newFirst;
-    while (target < newLast && getTop(target + 1) - windowTop <= cursorTop) target++;
-
-    if (!items[static_cast<size_t>(target)].selectable) {
-        int best     = -1;
-        int bestDist = 0;
-        for (int i = newFirst; i <= newLast; i++) {
-            if (!items[static_cast<size_t>(i)].selectable) continue;
-            const int dist = std::abs((getTop(i) - windowTop) - cursorTop);
-            if (best < 0 || dist < bestDist || (dist == bestDist && direction > 0)) {
-                best     = i;
-                bestDist = dist;
-            }
-        }
-        target = best;
-    }
     select(target);
     return true;
 }

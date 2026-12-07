@@ -2,6 +2,7 @@
 #define __INPUT_INPUT_EVENTS_HPP__
 
 #include <cstdint>
+#include <optional>
 #include <variant>
 
 namespace input {
@@ -42,6 +43,25 @@ inline constexpr int kButtonCount = static_cast<int>(Button::Home) + 1;
 
 inline constexpr uint32_t getButtonBit(Button button) {
     return 1u << static_cast<int>(button);
+}
+
+// Returns the page move of a button: -1 for LEFT, analog LEFT, L1, L2 and L3, which show the
+// previous page, 1 for RIGHT, analog RIGHT, R1, R2 and R3, which show the next page, and 0 for each
+// other button.
+inline constexpr int getPagingStep(Button button) {
+    switch (button) {
+        case Button::DpadLeft:
+        case Button::AnalogLeft:
+        case Button::L1:
+        case Button::L2:
+        case Button::L3: return -1;
+        case Button::DpadRight:
+        case Button::AnalogRight:
+        case Button::R1:
+        case Button::R2:
+        case Button::R3: return 1;
+        default:         return 0;
+    }
 }
 
 // A button of USB earphones.
@@ -120,13 +140,16 @@ struct ButtonEvent {
     uint32_t time;
     std::variant<event::ShortPress, event::LongPress, event::Repeat, event::Combo> kind;
 
-    /** Returns: true for a short press, a long press or a repeat of button, false for a combo */
-    bool isSingleButton(Button button) const {
-        if (const auto* typedEvent = std::get_if<event::ShortPress>(&kind)) return typedEvent->button == button;
-        if (const auto* typedEvent = std::get_if<event::LongPress>(&kind)) return typedEvent->button == button;
-        if (const auto* typedEvent = std::get_if<event::Repeat>(&kind)) return typedEvent->button == button;
-        return false;
+    /** Returns the button of a short press, a long press or a repeat, and nothing for a combo */
+    std::optional<Button> getSingleButton() const {
+        if (const auto* typedEvent = std::get_if<event::ShortPress>(&kind)) return typedEvent->button;
+        if (const auto* typedEvent = std::get_if<event::LongPress>(&kind)) return typedEvent->button;
+        if (const auto* typedEvent = std::get_if<event::Repeat>(&kind)) return typedEvent->button;
+        return std::nullopt;
     }
+
+    /** Returns: true for a short press, a long press or a repeat of button, false for a combo */
+    bool isSingleButton(Button button) const { return getSingleButton() == button; }
 };
 
 // What a listener asks the detector for. The short press is always on.

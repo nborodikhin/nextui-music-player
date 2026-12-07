@@ -57,8 +57,9 @@ public:
     static std::span<const input::ButtonRequest> getButtonRequests();
 
     /**
-     * Scrolls the content of setContent() for a press or a repeat of the D-pad or of the analog
-     * stick: up and down by a line, left and right by a page.
+     * Scrolls the content of setContent() for a press or a repeat of the D-pad, of the analog
+     * stick or of a shoulder button: up and down by a line, left and right by a page, L1, L2 and
+     * L3 back by a page, R1, R2 and R3 forward by a page.
      * Returns: true when the event is a button that scrolls
      */
     bool handleButton(const input::ButtonEvent& event);

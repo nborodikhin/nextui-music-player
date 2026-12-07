@@ -29,9 +29,10 @@ public:
     bool moveBackward();
 
     /**
-     * Moves the window of visible items one page, and keeps the selection at the same place on
-     * the screen. A window at the end of the list does not move, and the selection goes to the
-     * last or the first selectable item.
+     * Moves the selection to the last selectable item of the window of visible items for
+     * `pageForward()`, or to the first for `pageBackward()`. When the selection is already there,
+     * moves the window one page, and selects the same edge of the new window. A window at the end
+     * of the list does not move.
      * Returns: true when the selection moved, and false also when the heights of the items are
      * not known, until the next layout
      */
@@ -79,7 +80,11 @@ private:
     int findFirstSelectable() const;
     int findLastSelectable() const;
     int findNearestSelectable(int index, int preferredDirection = 1) const;
-    bool windowHasSelectable(int first, int last) const;
+    /**
+     * Returns the last selectable item from `first` to `last` when `direction` is positive, else
+     * the first one, or -1 when no item there is selectable.
+     */
+    int findEdgeSelectable(int first, int last, int direction) const;
     int getTop(int index) const;
     int findLastFullyVisible(int first, int listHeight) const;
     int findFirstFullyVisible(int last, int listHeight) const;

@@ -141,6 +141,20 @@ struct InputDriverTest {
 // ---------------------------------------------------------------------------
 // InputDriver
 
+TEST(paging_step_pages_back_on_left_and_l_and_forward_on_right_and_r) {
+    using input::Button;
+    for (Button button : {Button::DpadLeft, Button::AnalogLeft, Button::L1, Button::L2, Button::L3}) {
+        CHECK_EQ_INT(input::getPagingStep(button), -1);
+    }
+    for (Button button : {Button::DpadRight, Button::AnalogRight, Button::R1, Button::R2, Button::R3}) {
+        CHECK_EQ_INT(input::getPagingStep(button), 1);
+    }
+    for (Button button : {Button::DpadUp, Button::AnalogDown, Button::A, Button::B, Button::L4, Button::R4,
+                          Button::Menu}) {
+        CHECK_EQ_INT(input::getPagingStep(button), 0);
+    }
+}
+
 TEST(pad_gives_buttons_in_bit_order_and_presses_before_releases) {
     InputDriver pad;
     RawLog log;
@@ -1060,5 +1074,6 @@ int main(void) {
     RUN(manager_new_chain_gets_no_event_of_the_old_gesture);
     RUN(manager_new_chain_with_no_held_button_gets_the_next_press);
     RUN(manager_reset_reaches_each_listener_of_the_new_chain);
+    RUN(paging_step_pages_back_on_left_and_l_and_forward_on_right_and_r);
     return test_summary();
 }

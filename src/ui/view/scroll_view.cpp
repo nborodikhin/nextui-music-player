@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 
 #include "ui_fonts.h"
 
@@ -12,7 +13,7 @@ namespace {
 /** The height that the content gets to measure itself, more than any content needs */
 constexpr int kMeasureHeight = 1 << 20;
 
-constexpr std::array<ButtonRequest, 8> kRequests = {
+constexpr std::array<ButtonRequest, 14> kRequests = {
     request::Repeat{Button::DpadUp},
     request::Repeat{Button::DpadDown},
     request::Repeat{Button::DpadLeft},
@@ -21,6 +22,12 @@ constexpr std::array<ButtonRequest, 8> kRequests = {
     request::Repeat{Button::AnalogDown},
     request::Repeat{Button::AnalogLeft},
     request::Repeat{Button::AnalogRight},
+    request::Repeat{Button::L1},
+    request::Repeat{Button::L2},
+    request::Repeat{Button::L3},
+    request::Repeat{Button::R1},
+    request::Repeat{Button::R2},
+    request::Repeat{Button::R3},
 };
 
 }  // namespace
@@ -43,15 +50,15 @@ std::span<const ButtonRequest> ScrollView::getButtonRequests() {
 }
 
 bool ScrollView::handleButton(const ButtonEvent& event) {
-    const int line = lineHeight > 0 ? lineHeight : Fonts_getMetric(Fonts_getLarge(), FONT_METRIC_LINE_HEIGHT);
+    const int line                     = lineHeight > 0 ? lineHeight : Fonts_getMetric(Fonts_getLarge(), FONT_METRIC_LINE_HEIGHT);
+    const std::optional<Button> button = event.getSingleButton();
+    const int pagingStep               = button ? getPagingStep(*button) : 0;
     if (event.isSingleButton(Button::DpadUp) || event.isSingleButton(Button::AnalogUp)) {
         scrollBy(-line);
     } else if (event.isSingleButton(Button::DpadDown) || event.isSingleButton(Button::AnalogDown)) {
         scrollBy(line);
-    } else if (event.isSingleButton(Button::DpadLeft) || event.isSingleButton(Button::AnalogLeft)) {
-        scrollPage(-1);
-    } else if (event.isSingleButton(Button::DpadRight) || event.isSingleButton(Button::AnalogRight)) {
-        scrollPage(1);
+    } else if (pagingStep != 0) {
+        scrollPage(pagingStep);
     } else {
         return false;
     }

@@ -180,13 +180,43 @@ TEST(test_held_left_and_right_go_to_the_page_as_repeats) {
     CHECK_EQ_INT(f.selected(), 0);
 }
 
-TEST(test_left_and_right_that_the_page_does_not_handle_move_one_page) {
+TEST(test_left_and_right_that_the_page_does_not_handle_go_to_the_edge_and_then_page) {
     Fixture f;
     CHECK(f.press(Button::DpadRight));
+    CHECK_EQ_INT(f.selected(), 2);
+    CHECK(f.press(Button::DpadRight));
+    CHECK_EQ_INT(f.selected(), 5);
+    CHECK(f.press(Button::DpadLeft));
     CHECK_EQ_INT(f.selected(), 3);
     CHECK(f.press(Button::DpadLeft));
     CHECK_EQ_INT(f.selected(), 0);
-    CHECK_EQ_SZ(f.listener.leftRightCalls.size(), 2u);
+    CHECK_EQ_SZ(f.listener.leftRightCalls.size(), 4u);
+}
+
+TEST(test_shoulder_buttons_go_to_the_edge_and_then_page) {
+    Fixture f;
+    CHECK(f.press(Button::R1));
+    CHECK_EQ_INT(f.selected(), 2);
+    CHECK(f.press(Button::R3));
+    CHECK_EQ_INT(f.selected(), 5);
+    CHECK(f.press(Button::L2));
+    CHECK_EQ_INT(f.selected(), 3);
+    CHECK(f.press(Button::L3));
+    CHECK_EQ_INT(f.selected(), 0);
+    CHECK(f.repeat(Button::R2));
+    CHECK_EQ_INT(f.selected(), 2);
+    CHECK(f.repeat(Button::L1));
+    CHECK_EQ_INT(f.selected(), 0);
+    CHECK_EQ_SZ(f.listener.leftRightCalls.size(), 0u);
+}
+
+// A row that takes LEFT and RIGHT, such as a setting, does not get a shoulder button
+TEST(test_shoulder_buttons_page_past_a_row_that_takes_left_and_right) {
+    Fixture f;
+    f.listener.handleLeftRight = true;
+    CHECK(f.press(Button::R1));
+    CHECK_EQ_INT(f.selected(), 2);
+    CHECK_EQ_SZ(f.listener.leftRightCalls.size(), 0u);
 }
 
 TEST(test_start_gives_the_first_selection) {
@@ -354,6 +384,15 @@ TEST(test_dialog_with_more_rows_than_the_room_shows_whole_rows_and_the_scrollbar
     CHECK(f.scrollbarShows());
 }
 
+// A list in a dialog, such as Add to Playlist, pages on the shoulder buttons
+TEST(test_dialog_pages_its_rows_on_the_shoulder_buttons) {
+    DialogFixture f(getDialogRoom() / 10 + 5);
+    CHECK(f.press(Button::R3));
+    CHECK(f.controller.getSelectedIndex() > 0);
+    CHECK(f.press(Button::L1));
+    CHECK_EQ_INT(f.controller.getSelectedIndex(), 0);
+}
+
 TEST(test_dialog_keeps_its_height_when_the_cursor_goes_to_the_last_row) {
     DialogFixture f(getDialogRoom() / 10 + 5);
     const SDL_Rect before = f.frame();
@@ -399,7 +438,9 @@ int main() {
     RUN(test_repeat_acts_as_a_press);
     RUN(test_left_and_right_go_to_the_page_with_the_selected_position);
     RUN(test_held_left_and_right_go_to_the_page_as_repeats);
-    RUN(test_left_and_right_that_the_page_does_not_handle_move_one_page);
+    RUN(test_left_and_right_that_the_page_does_not_handle_go_to_the_edge_and_then_page);
+    RUN(test_shoulder_buttons_go_to_the_edge_and_then_page);
+    RUN(test_shoulder_buttons_page_past_a_row_that_takes_left_and_right);
     RUN(test_start_gives_the_first_selection);
     RUN(test_move_gives_the_new_selection);
     RUN(test_move_starts_the_wait_before_the_new_row_scrolls);
@@ -412,6 +453,7 @@ int main() {
     RUN(test_controller_gives_the_items_of_the_list);
     RUN(test_dialog_with_few_rows_is_as_high_as_its_rows);
     RUN(test_dialog_with_more_rows_than_the_room_shows_whole_rows_and_the_scrollbar);
+    RUN(test_dialog_pages_its_rows_on_the_shoulder_buttons);
     RUN(test_dialog_keeps_its_height_when_the_cursor_goes_to_the_last_row);
     RUN(test_dialog_start_starts_the_wait_before_the_selected_row_scrolls);
     Fonts_unload();
