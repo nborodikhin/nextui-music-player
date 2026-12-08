@@ -4,18 +4,66 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout Music Player
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Build and package
+      - name: Get the version
+        id: version
+        run: echo "version=$(./dev version get --identifier "${GITHUB_SHA::7}")" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        platform: [tg5040, tg5050, my355, h700]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout Music Player
+        uses: actions/checkout@v7
+
+      - name: Build
+        run: ./dev build ${{ matrix.platform }} --release --version "$VERSION"
+
+      # A tar file keeps the mode of each file. An artifact does not.
+      - name: Pack the binaries
+        run: tar -C bin -cf bin-${{ matrix.platform }}.tar ${{ matrix.platform }}
+
+      - name: Upload the binaries
+        uses: actions/upload-artifact@v7
+        with:
+          path: bin-${{ matrix.platform }}.tar
+          archive: false
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Music Player
+        uses: actions/checkout@v7
+
+      - name: Download the binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          path: binaries
+          merge-multiple: true
+
+      - name: Package
         run: |
-          VERSION=$(./dev version get --identifier "${GITHUB_SHA::7}")
-          ./dev dist all --version "$VERSION"
+          mkdir -p bin
+          find binaries -name "bin-*.tar" | while read -r archive; do tar -C bin -xf "$archive"; done
+          ./dev dist all --use-prebuilt
 
       - name: Upload the pak zip
         uses: actions/upload-artifact@v7
