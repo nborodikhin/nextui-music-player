@@ -1,5 +1,4 @@
 #include "spectrum.h"
-#include "ui_layers.h"
 #include "ui_theme.h"
 #include "player.h"
 #include "settings.h"
@@ -29,7 +28,10 @@
 // window, thus a callback that runs short gives nothing at all. This holds five
 // callbacks, and a fall that starts after them is still quick to the eye.
 #define SOUND_GONE_MS 250u
-#define PEAK_DECAY 0.97f
+
+// The fall of a peak marker. A peak keeps the larger of its bar and the height that
+// this fall gives.
+#define PEAK_FALL_TAU_MS 1500.0f
 
 static bool initialized = false;
 static float prev_bars[SPECTRUM_BARS];
@@ -37,16 +39,13 @@ typedef struct {
     float bars[SPECTRUM_BARS];
     float peaks[SPECTRUM_BARS];
     bool valid;
-} SpectrumData;
+} SpectrumState;
 
-static SpectrumData spectrum_data;
+static SpectrumState state;
 
 // The serial of the last frame of sound that the spectrum read. It stays across the visits
 // of the playing screens, thus a frame that one visit read does not feed the bars of the next.
 static uint32_t last_serial = 0;
-
-static int spec_x = 0, spec_y = 0, spec_w = 0, spec_h = 0;
-static bool position_set = false;
 
 static const IntSetting SPECTRUM_STYLE = {
     .name     = "spectrum_style",
@@ -67,6 +66,9 @@ static SpectrumCeiling ceiling;
 // frame, thus a screen that stops drawing comes back to the height that the time
 // gives.
 static uint32_t bars_fall_last_ms = 0;
+
+// The clock of the last fall of the peaks
+static uint32_t peaks_fall_last_ms = 0;
 
 // The clock of the last whole frame of samples. It says whether the sound is
 // still there between two callbacks of the audio.
@@ -120,9 +122,10 @@ static SDL_Color gradient_top(void) {
 }
 
 // Get color for a bar based on current style
-static void get_bar_color(int bar_index, float magnitude, uint8_t* r, uint8_t* g, uint8_t* b) {
+static void get_bar_color(SpectrumStyle style, int bar_index, float magnitude,
+                          uint8_t* r, uint8_t* g, uint8_t* b) {
     float t;
-    switch (current_style) {
+    switch (style) {
         case SPECTRUM_STYLE_RAINBOW:
             // Rainbow: red -> orange -> yellow -> green -> cyan -> blue -> purple
             t = (float)bar_index / (SPECTRUM_BARS - 1);
@@ -175,22 +178,16 @@ void Spectrum_init(void) {
     SpectrumCeiling_clear(&ceiling);
     last_samples_ms = 0;
     bars_fall_last_ms = 0;
-
-    // The position stays as the render of the screen set it. `Spectrum_quit()`
-    // clears it on the way out, thus a stale position cannot reach the next
-    // screen, and a screen that renders one time keeps the position that it gave.
+    peaks_fall_last_ms = 0;
 
     if (initialized) return;
 
     initialized = true;
     memset(prev_bars, 0, sizeof(prev_bars));
-    memset(&spectrum_data, 0, sizeof(spectrum_data));
+    memset(&state, 0, sizeof(state));
 }
 
 void Spectrum_quit(void) {
-    // The layer must wait for the position of the next visit
-    position_set = false;
-
     // The way out of a playing screen is the one exit with no fall
     SpectrumCeiling_clear(&ceiling);
 
@@ -217,8 +214,8 @@ static void fall_bars(uint32_t now_ms) {
     for (int i = 0; i < SPECTRUM_BARS; i++) {
         prev_bars[i] *= factor;
         if (prev_bars[i] < BAR_MIN) prev_bars[i] = 0.0f;
-        spectrum_data.bars[i] = prev_bars[i];
-        spectrum_data.peaks[i] = 0.0f;
+        state.bars[i] = prev_bars[i];
+        state.peaks[i] = 0.0f;
     }
 }
 
@@ -226,9 +223,10 @@ void Spectrum_reset(void) {
     SpectrumCeiling_clear(&ceiling);
     last_samples_ms = 0;
     bars_fall_last_ms = 0;
+    peaks_fall_last_ms = 0;
 
     memset(prev_bars, 0, sizeof(prev_bars));
-    memset(&spectrum_data, 0, sizeof(spectrum_data));
+    memset(&state, 0, sizeof(state));
 
     // The last frame can be of the sound that went. The spectrum takes it as read, thus it
     // does not read as the sound of the new source.
@@ -237,16 +235,27 @@ void Spectrum_reset(void) {
     last_serial = spectrum.serial;
 }
 
-void Spectrum_update(void) {
-    if (!initialized) return;
+// Take each peak marker down by the fall of the time since its last fall, and keep it at
+// least at the height of its bar.
+static void fall_peaks(uint32_t now_ms) {
+    uint32_t dt = now_ms - peaks_fall_last_ms;
+    peaks_fall_last_ms = now_ms;
+    if (dt > 60000u) dt = 60000u;
 
+    float factor = expf(-(float)dt / PEAK_FALL_TAU_MS);
+
+    for (int i = 0; i < SPECTRUM_BARS; i++) {
+        state.peaks[i] = fmaxf(state.peaks[i] * factor, prev_bars[i]);
+    }
+}
+
+// Advance the bars, the peaks and the ceiling to the time `now`.
+static void advance(uint32_t now) {
     // A read with no new frame says that the sound stopped. The reason does not matter: a
     // pause, a stop, an empty buffer or the end of a track each give the same answer.
     PlayerSpectrum spectrum;
     bool samples_arrived = Player_getSpectrum(last_serial, &spectrum);
     last_serial = spectrum.serial;
-
-    uint32_t now = SDL_GetTicks();
 
     if (samples_arrived) last_samples_ms = now;
 
@@ -262,6 +271,7 @@ void Spectrum_update(void) {
         // A frame between two callbacks of the audio. The bars keep the height
         // that the last frame of samples gave them.
         bars_fall_last_ms = now;
+        fall_peaks(now);
         return;
     }
 
@@ -270,10 +280,11 @@ void Spectrum_update(void) {
         // sound. The peak markers go at once: a mark of a peak that no bar can
         // reach again reads as a fault of the screen.
         fall_bars(now);
-        spectrum_data.valid = bars_have_height();
+        peaks_fall_last_ms = now;
+        state.valid = bars_have_height();
 
         // Nothing is left, thus the next sound inflates from nothing again.
-        if (!spectrum_data.valid) SpectrumCeiling_clear(&ceiling);
+        if (!state.valid) SpectrumCeiling_clear(&ceiling);
         return;
     }
 
@@ -288,34 +299,28 @@ void Spectrum_update(void) {
             prev_bars[i] = prev_bars[i] * SMOOTHING_FACTOR + level * (1.0f - SMOOTHING_FACTOR);
         }
 
-        spectrum_data.bars[i] = prev_bars[i];
-
-        if (prev_bars[i] > spectrum_data.peaks[i]) {
-            spectrum_data.peaks[i] = prev_bars[i];
-        } else {
-            spectrum_data.peaks[i] *= PEAK_DECAY;
-        }
+        state.bars[i] = prev_bars[i];
     }
+    fall_peaks(now);
 
-    spectrum_data.valid = true;
+    state.valid = true;
 }
 
-void Spectrum_setPosition(int x, int y, int w, int h) {
-    spec_x = x;
-    spec_y = y;
-    spec_w = w;
-    spec_h = h;
-    position_set = true;
-}
-
-bool Spectrum_needsRefresh(void) {
-    if (!position_set) return false;
+void Spectrum_collect(SpectrumData* data) {
+    if (!data) return;
 
     // A style that is on must read the samples on each frame, otherwise the
     // spectrum cannot see a sound that starts again. A style that is off still
-    // carries the fall to its end. Neither says that the layer must paint: ask
-    // `Spectrum_isShowing()` for that.
-    return spectrum_visible || (SpectrumCeiling_value(&ceiling) > 0.0f);
+    // carries the fall to its end.
+    if (initialized && (spectrum_visible || SpectrumCeiling_value(&ceiling) > 0.0f)) {
+        advance(SDL_GetTicks());
+    }
+
+    memcpy(data->bars, state.bars, sizeof(data->bars));
+    memcpy(data->peaks, state.peaks, sizeof(data->peaks));
+    data->ceiling = SpectrumCeiling_value(&ceiling);
+    data->style   = current_style;
+    data->visible = initialized && data->ceiling > 0.0f && state.valid;
 }
 
 void Spectrum_cycleNext(void) {
@@ -371,18 +376,11 @@ static void draw_vertical_gradient_bar(SDL_Surface* surface, int x, int y,
     }
 }
 
-bool Spectrum_isShowing(void) {
-    return position_set && (SpectrumCeiling_value(&ceiling) > 0.0f) &&
-            spectrum_data.valid;
-}
+void Spectrum_paint(SDL_Surface* surface, const SpectrumData* data) {
+    if (!surface || !data || !data->visible) return;
 
-void Spectrum_paint(UiLayer layer) {
-    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0,
-        spec_w, spec_h, 32, SDL_PIXELFORMAT_ARGB8888);
-    if (!surface) return;
-
-    SDL_FillRect(surface, NULL, 0);
-
+    int spec_w = surface->w;
+    int spec_h = surface->h;
     int total_bars = SPECTRUM_BARS;
     float bar_width_f = (float)spec_w / total_bars;
     int bar_gap = 1;
@@ -394,7 +392,7 @@ void Spectrum_paint(UiLayer layer) {
 
     // The ceiling is a lid on each bar and each peak marker. A bar under it keeps
     // its own height, thus the shape of the sound stays while the lid moves.
-    float lid = SpectrumCeiling_value(&ceiling);
+    float lid = data->ceiling;
 
     // The base line of a bar goes with the lid on the way up, thus the block that
     // inflates has one edge. A bar that has fallen to nothing keeps no base line,
@@ -402,21 +400,21 @@ void Spectrum_paint(UiLayer layer) {
     int base_h = (int)(lid * 2.0f + 0.5f);
 
     for (int i = 0; i < total_bars; i++) {
-        float magnitude = fminf(spectrum_data.bars[i], lid);
+        float magnitude = fminf(data->bars[i], lid);
         int bar_h = (int)(magnitude * spec_h * 0.9f);
         if (magnitude > BAR_MIN && bar_h < base_h) bar_h = base_h;
 
         int bar_x_pos = (int)(i * bar_width_f);
         int bar_y_pos = spec_h - bar_h;
 
-        if (current_style == SPECTRUM_STYLE_VERTICAL) {
+        if (data->style == SPECTRUM_STYLE_VERTICAL) {
             // Vertical gradient - draw pixel by pixel
             draw_vertical_gradient_bar(surface, bar_x_pos, bar_y_pos,
                 bar_draw_w, bar_h, gradient_y, gradient_height);
         } else {
             // Solid color styles
             uint8_t r, g, b;
-            get_bar_color(i, magnitude, &r, &g, &b);
+            get_bar_color(data->style, i, magnitude, &r, &g, &b);
             uint32_t color = SDL_MapRGBA(surface->format, r, g, b, 255);
 
             SDL_Rect bar_rect = {bar_x_pos, bar_y_pos, bar_draw_w, bar_h};
@@ -424,24 +422,21 @@ void Spectrum_paint(UiLayer layer) {
         }
 
         // Draw peak indicator
-        float peak = fminf(spectrum_data.peaks[i], lid);
+        float peak = fminf(data->peaks[i], lid);
         if (peak > magnitude + 0.02f) {
             int peak_y = spec_h - (int)(peak * spec_h * 0.9f);
             uint8_t r, g, b;
-            if (current_style == SPECTRUM_STYLE_VERTICAL) {
+            if (data->style == SPECTRUM_STYLE_VERTICAL) {
                 SDL_Color top = gradient_top();
                 SDL_Color bottom = uintToColour(CFG_getColor(COLOR_ACCENT2));
                 float t = (float)(peak_y - gradient_y) / (float)(gradient_height - 1);
                 interpolate_gradient(top, bottom, t, &r, &g, &b);
             } else {
-                get_bar_color(i, peak, &r, &g, &b);
+                get_bar_color(data->style, i, peak, &r, &g, &b);
             }
             uint32_t peak_color = SDL_MapRGBA(surface->format, r, g, b, 255);
             SDL_Rect peak_rect = {bar_x_pos, peak_y, bar_draw_w, 2};
             SDL_FillRect(surface, &peak_rect, peak_color);
         }
     }
-
-    UiLayer_blit(surface, spec_x, spec_y, layer);
-    SDL_FreeSurface(surface);
 }

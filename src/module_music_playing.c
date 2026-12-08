@@ -7,6 +7,7 @@
 #include "lyrics.h"
 #include "music_session.h"
 #include "player.h"
+#include "seek_scan.h"
 #include "settings.h"
 #include "spectrum.h"
 #include "ui_album_art.h"
@@ -18,6 +19,35 @@
 #define MUSIC_SEEK_STEP_MS 5000
 
 static bool screen_off = false;
+
+// What the screen shows, as the last collect gave it
+static MusicPlayingData screen_data;
+
+// Fills `data` with what the screen shows now
+static void collect(MusicPlayingData* data) {
+    const TrackInfo* info = Player_getTrackInfo();
+    bool lyrics_on = Settings_getBool(&SETTING_LYRICS_ENABLED);
+    int position = SeekScan_displayPosition(SeekScan_shared(), Player_getPosition());
+
+    data->format        = Player_detectFormat(Player_getCurrentFile());
+    data->item_number   = MusicSession_getTrackNumber();
+    data->item_count    = MusicSession_getTrackCount();
+    data->art           = Player_getAlbumArt();
+    data->artist        = info->artist;
+    data->title         = info->title;
+    data->album         = info->album;
+    data->shuffle       = MusicSession_isShuffle();
+    data->repeat        = MusicSession_isRepeat();
+    data->lyrics_on     = lyrics_on;
+    data->lyrics_synced = lyrics_on && Lyrics_isSynced();
+    data->lyric_lines   = Lyrics_lines();
+    data->lyric_count   = lyrics_on ? Lyrics_lineCount() : 0;
+    data->lyric_current = lyrics_on ? Lyrics_currentIndex(position) : -1;
+    data->playing       = Player_getState() == PLAYER_STATE_PLAYING;
+    data->position_ms   = position;
+    data->duration_ms   = Player_getDuration();
+    Spectrum_collect(&data->spectrum);
+}
 
 // A display recreate drops every GPU layer. The next frame paints each one
 // again, whatever the caches of the screen say.
@@ -48,7 +78,8 @@ static void handle_hid_events(void) {
 // them to the render block.
 static void refresh_gpu_layers(int* dirty) {
     if (ModuleCommon_isScreenOffHintActive()) return;
-    if (MusicPlaying_frame(*dirty != 0)) *dirty = 1;
+    collect(&screen_data);
+    if (MusicPlaying_frame(&screen_data, *dirty != 0)) *dirty = 1;
 }
 
 static void open_screen(void) {
@@ -241,10 +272,9 @@ ModuleExitReason MusicPlayingModule_run(DisplayContext* display, bool* queue_end
                 GFX_clear(screen);
                 render_screen_off_hint(screen);
             } else {
-                render_playing(screen, show_setting, MusicSession_isShuffle(),
-                               MusicSession_isRepeat(), MusicSession_getTrackNumber(),
-                               MusicSession_getTrackCount());
-                MusicPlaying_paintLayers();
+                collect(&screen_data);
+                MusicPlaying_render(screen, show_setting, &screen_data);
+                MusicPlaying_paintLayers(&screen_data);
             }
 
             ModuleCommon_markSurfaceDrawn();

@@ -33,7 +33,6 @@ static bool last_art_was_fetching = false;
 // never starts.
 static void cancel_pending_station(void) {
     pending_url[0] = '\0';
-    RadioUI_setWaitingToStart(false);
 }
 
 // Takes the old station down and gives `url` to the screen as the station that waits. Pass true
@@ -44,7 +43,6 @@ static void hand_station_to_screen(const char* url, bool keep_bars) {
     if (!keep_bars) Spectrum_reset();
 
     snprintf(pending_url, sizeof(pending_url), "%s", url);
-    RadioUI_setWaitingToStart(true);
 }
 
 // Returns the station that the screen shows: the station that waits, else the station of the
@@ -63,6 +61,36 @@ static int find_station_index(const char* url) {
         if (strcmp(stations[i].url, url) == 0) return i;
     }
     return -1;
+}
+
+// What the screen shows, as the last collect gave it
+static RadioPlayingData screen_data;
+
+// Fills `data` with what the screen shows now
+static void collect(RadioPlayingData* data) {
+    RadioStation* stations;
+    int count = Radio_getStations(&stations);
+    int index = find_station_index(get_screen_url());
+    const RadioStation* station = index >= 0 ? &stations[index] : NULL;
+    const RadioMetadata* meta = Radio_getMetadata();
+    RadioState state = Radio_getState();
+
+    data->state            = state;
+    data->waiting_to_start = pending_url[0] != '\0';
+    data->item_number      = station ? index + 1 : 0;
+    data->item_count       = count;
+    // The art of a fetch that runs can go at any time
+    data->art              = album_art_is_fetching() ? NULL : Radio_getAlbumArt();
+    data->station_name     = station ? station->name : "";
+    data->genre            = station ? station->genre : "";
+    data->slogan           = station ? station->slogan : "";
+    data->stream_name      = meta->station_name;
+    data->artist           = meta->artist;
+    data->title            = meta->title;
+    data->bitrate_kbps     = meta->bitrate;
+    data->buffer_level     = Radio_getBufferLevel();
+    data->error            = state == RADIO_STATE_ERROR ? Radio_getError() : "";
+    Spectrum_collect(&data->spectrum);
 }
 
 static void step_station(bool next) {
@@ -85,7 +113,8 @@ static void handle_hid_events(void) {
 // screen paints them after that redraw, thus this one leaves them to the render block.
 static void refresh_gpu_layers(int* dirty) {
     if (ModuleCommon_isScreenOffHintActive()) return;
-    if (RadioPlaying_frame(*dirty != 0)) *dirty = 1;
+    collect(&screen_data);
+    if (RadioPlaying_frame(&screen_data, *dirty != 0)) *dirty = 1;
 }
 
 // A display recreate drops every GPU layer. The next frame paints each one again, whatever the
@@ -185,7 +214,8 @@ ModuleExitReason RadioPlayingModule_run(DisplayContext* display, const char* url
             cancel_pending_station();
             dirty = 1;
         }
-        bool bars_are_gone = !screen_draws || (screen_drawn && !Spectrum_isShowing());
+        collect(&screen_data);
+        bool bars_are_gone = !screen_draws || (screen_drawn && !screen_data.spectrum.visible);
         // A and B of this frame act on the station that waits, thus it must not start first
         bool gives_up_wait = screen_draws && !ModuleCommon_isKeyLocked()
                              && (PAD_justPressed(BTN_A) || PAD_justPressed(BTN_B));
@@ -195,7 +225,7 @@ ModuleExitReason RadioPlayingModule_run(DisplayContext* display, const char* url
             // says that it connects for that time. The frame presents here, before the block, and
             // the pass that follows presents its own.
             if (screen_draws) {
-                RadioPlaying_frame(false);
+                RadioPlaying_frame(&screen_data, false);
                 ModuleCommon_frameEnd(screen);
             }
 
@@ -342,8 +372,9 @@ ModuleExitReason RadioPlayingModule_run(DisplayContext* display, const char* url
                 GFX_clear(screen);
                 render_screen_off_hint(screen);
             } else {
-                render_radio_playing(screen, show_setting, find_station_index(get_screen_url()));
-                RadioPlaying_paintLayers();
+                collect(&screen_data);
+                RadioPlaying_render(screen, show_setting, &screen_data);
+                RadioPlaying_paintLayers(&screen_data);
                 screen_drawn = true;
                 const RadioMetadata* meta = Radio_getMetadata();
                 snprintf(last_rendered_artist, sizeof(last_rendered_artist), "%s", meta->artist);

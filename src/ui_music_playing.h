@@ -8,28 +8,58 @@ extern "C" {
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
 #include <stdbool.h>
+#include "lyrics.h"
+#include "player.h"
+#include "spectrum.h"
 
 // The music playing screen: its renderer and the GPU layers that it paints.
 // The status layer holds the play time. The animation layer holds the spectrum
 // and the marquee of the title. The regular surface holds the rest: the album
 // art, the metadata, the lyric window and the playback mode indicators.
 
-// Renders the screen on the surface, and records where each layer element goes.
-// `track_num` is the 1-based position of the track in a queue of `total_tracks`.
-void render_playing(SDL_Surface* screen, int show_setting,
-                    bool shuffle_enabled, bool repeat_enabled,
-                    int track_num, int total_tracks);
+// What the music playing screen shows. A pointer stays valid until the module
+// collects the data again.
+typedef struct {
+    AudioFormat        format;
+    // The 1-based position of the track in the queue. 0 where it is in no queue.
+    int                item_number;
+    int                item_count;
+    // NULL where the track has no art
+    SDL_Surface*       art;
+    // "" where unknown
+    const char*        artist;
+    const char*        title;
+    const char*        album;
+    bool               shuffle;
+    bool               repeat;
+    // The setting of the lyrics. Where it is false, `lyric_count` is 0.
+    bool               lyrics_on;
+    bool               lyrics_synced;
+    const LyricLine*   lyric_lines;
+    int                lyric_count;
+    // -1 where no line is current
+    int                lyric_current;
+    bool               playing;
+    // The target of a scan while LEFT or RIGHT scans
+    int                position_ms;
+    int                duration_ms;
+    SpectrumData       spectrum;
+} MusicPlayingData;
 
-// Paints each layer of the screen. Call after each render of the surface, thus
-// the frame that presents the surface holds every element.
-void MusicPlaying_paintLayers(void);
+// Renders `data` on the surface, and records where each layer element goes.
+void MusicPlaying_render(SDL_Surface* screen, int show_setting, const MusicPlayingData* data);
 
-// One frame of the layers. Advances the spectrum and the marquee, and paints
-// each layer that changed since its last paint where `surface_renders` is
-// false: a frame that renders the surface paints every layer after that render
-// instead. Returns true where the surface needs a render: the current lyric or
-// the lyric availability changed, or the marquee of the title starts.
-bool MusicPlaying_frame(bool surface_renders);
+// Paints each layer of the screen from `data`. Call after each render of the
+// surface with the same `data`, thus the frame that presents the surface holds
+// every element.
+void MusicPlaying_paintLayers(const MusicPlayingData* data);
+
+// One frame of the layers. Advances the marquee, and paints each layer that
+// `data` changed since its last paint where `surface_renders` is false: a frame
+// that renders the surface paints every layer after that render instead.
+// Returns true where the surface needs a render: the current lyric or the count
+// of lyrics changed, or the marquee of the title starts.
+bool MusicPlaying_frame(const MusicPlayingData* data, bool surface_renders);
 
 // Records that the display lost the layers, thus the next frame paints each
 // one again whatever its cache holds. Call it from the display-recreated
@@ -37,8 +67,7 @@ bool MusicPlaying_frame(bool surface_renders);
 void MusicPlaying_invalidate(void);
 
 // Clears the layers of the screen and forgets where their elements go. Call on
-// the way out of the screen, and before the screen goes dark. The loaded lyrics
-// stay with the track.
+// the way out of the screen, and before the screen goes dark.
 void MusicPlaying_leave(void);
 
 // Draws `text` on one row of the lyric window at `x`, `y`. A text wider than

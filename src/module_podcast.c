@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <SDL2/SDL_image.h>
 #include "defines.h"
 #include "api.h"
 #include "config.h"
@@ -13,11 +14,14 @@
 #include "display_helper.h"
 #include "ui_podcast.h"
 #include "ui_podcast_playing.h"
+#include "ui_album_art.h"
 #include "ui_layers.h"
+#include "seek_scan.h"
 #include "spectrum.h"
 #include "ui_main.h"
 #include "ui_utils.h"
 #include "background.h"
+#include "wget_fetch.h"
 
 typedef enum {
     PODCAST_INTERNAL_SEEKING,
@@ -69,12 +73,238 @@ static void handle_hid_events(void) {
     }
 }
 
+// What the screen shows, as the last collect gave it
+static PodcastPlayingData screen_data;
+
+// The artwork of the feed of the screen, and the URL that it came from
+static SDL_Surface* podcast_artwork = NULL;
+static char podcast_artwork_url[512] = {0};
+
+// Fetch podcast artwork from URL (cached in podcast folder)
+// feed_id: the podcast's feed_id for storing artwork in its folder
+static void podcast_fetch_artwork(const char* artwork_url, const char* feed_id) {
+    if (!artwork_url || !artwork_url[0] || !feed_id || !feed_id[0]) return;
+
+    // Already have this artwork
+    if (strcmp(podcast_artwork_url, artwork_url) == 0 && podcast_artwork) return;
+
+    // Clear old artwork and invalidate album art background cache
+    if (podcast_artwork) {
+        SDL_FreeSurface(podcast_artwork);
+        podcast_artwork = NULL;
+        cleanup_album_art_background();
+    }
+    strncpy(podcast_artwork_url, artwork_url, sizeof(podcast_artwork_url) - 1);
+
+    // Build cache path: <podcast_data_dir>/<feed_id>/artwork.jpg
+    char feed_dir[512];
+    Podcast_getFeedDataPath(feed_id, feed_dir, sizeof(feed_dir));
+
+    char cache_path[768];
+    snprintf(cache_path, sizeof(cache_path), "%s/artwork.jpg", feed_dir);
+
+    // Try to load from cache first
+    FILE* f = fopen(cache_path, "rb");
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+
+        if (size > 0 && size < PODCAST_ARTWORK_MAX_SIZE) {
+            uint8_t* data = (uint8_t*)malloc(size);
+            if (data && fread(data, 1, size, f) == (size_t)size) {
+                if (Podcast_imageIsComplete(data, size)) {
+                    SDL_RWops* rw = SDL_RWFromConstMem(data, size);
+                    if (rw) {
+                        SDL_Surface* loaded = IMG_Load_RW(rw, 1);
+                        podcast_artwork = Podcast_surfaceToArgb8888(loaded);
+                    }
+                }
+            }
+            free(data);
+        }
+        fclose(f);
+        if (podcast_artwork) return;
+        // Cached file is corrupt/incomplete — delete it so we re-fetch
+        remove(cache_path);
+    }
+
+    // Fetch from network using static buffer
+    static uint8_t artwork_buffer[PODCAST_ARTWORK_MAX_SIZE];
+    int size = wget_fetch_bytes(artwork_url, artwork_buffer, PODCAST_ARTWORK_MAX_SIZE);
+
+    if (size > 0 && Podcast_imageIsComplete(artwork_buffer, size)) {
+        // Save to podcast folder (directory should already exist from subscription)
+        f = fopen(cache_path, "wb");
+        if (f) {
+            fwrite(artwork_buffer, 1, size, f);
+            fclose(f);
+        }
+
+        // Load as SDL surface and convert to ARGB8888 for proper scaling
+        SDL_RWops* rw = SDL_RWFromConstMem(artwork_buffer, size);
+        if (rw) {
+            SDL_Surface* loaded = IMG_Load_RW(rw, 1);
+            podcast_artwork = Podcast_surfaceToArgb8888(loaded);
+        }
+    }
+}
+
+// Frees the artwork, thus the next load reads it again
+static void free_artwork(void) {
+    if (podcast_artwork) {
+        // The background keeps a cache by the address of its source
+        cleanup_album_art_background();
+        SDL_FreeSurface(podcast_artwork);
+        podcast_artwork = NULL;
+    }
+    podcast_artwork_url[0] = '\0';
+}
+
+// Loads the artwork of the feed of the screen where its URL changed. A load that
+// failed runs again at the next call.
+static void load_artwork(void) {
+    PodcastFeed* feed = Podcast_getSubscription(podcast_current_feed_index);
+    if (feed && feed->artwork_url[0] && feed->feed_id[0]) {
+        podcast_fetch_artwork(feed->artwork_url, feed->feed_id);
+    } else {
+        free_artwork();
+    }
+}
+
+// The interval at which the module checks for an ended download, and looks up
+// again an episode that was not found
+#define COUNTER_REFRESH_MS 2000
+
+// The episode that plays. The module keeps a copy of its text, because the text
+// of an episode points into the cache of the episode pages, and a read of another
+// episode can change that cache.
+typedef struct {
+    int      feed_index;
+    int      episode_index;
+    bool     valid;
+    int      item_number;
+    int      item_count;
+    uint32_t counter_read_ms;
+    int      downloads_ended;
+    bool     downloading;
+    char     feed_title[PODCAST_MAX_TITLE];
+    char     title[PODCAST_MAX_TITLE];
+    char     description[PODCAST_MAX_DESCRIPTION];
+} CurrentEpisode;
+
+static CurrentEpisode current_episode = {
+    .feed_index    = -1,
+    .episode_index = -1,
+};
+
+// Returns the count of downloads that completed or failed in the current run of
+// the download queue
+static int count_ended_downloads(void) {
+    const PodcastDownloadProgress* progress = Podcast_getDownloadProgress();
+    return progress->completed_count + progress->failed_count;
+}
+
+// Reads the position of the episode among the downloaded episodes of `feed`, or
+// among all episodes where it is not downloaded. The read checks the file of each
+// episode of the feed, thus it is slow for a large feed.
+// Returns: true where the counter changed
+static bool read_counter(CurrentEpisode* episode, const PodcastFeed* feed) {
+    episode->downloads_ended = count_ended_downloads();
+    episode->downloading = Podcast_isDownloading();
+    int total = Podcast_countDownloadedEpisodes(episode->feed_index);
+    int index = Podcast_getDownloadedEpisodeIndex(episode->feed_index, episode->episode_index);
+    int number = episode->episode_index + 1;
+    int count = feed->episode_count;
+    if (index >= 0 && total > 0) {
+        number = index + 1;
+        count = total;
+    }
+    bool changed = number != episode->item_number || count != episode->item_count;
+    episode->item_number = number;
+    episode->item_count = count;
+    return changed;
+}
+
+// Makes `current_episode` hold the episode that plays. The counter of the same
+// episode is read again when a download ends or the download queue stops, because
+// a partial file of a download counts as a downloaded episode. An episode
+// that was not found is looked up again after `COUNTER_REFRESH_MS`, because a
+// refresh of the feed can make it readable again.
+// Returns: true where the episode or its counter changed
+static bool update_episode(void) {
+    CurrentEpisode* episode = &current_episode;
+    uint32_t now = SDL_GetTicks();
+    PodcastFeed* feed = Podcast_getSubscription(podcast_current_feed_index);
+    bool same_episode = episode->feed_index == podcast_current_feed_index &&
+                        episode->episode_index == podcast_current_episode_index;
+
+    if (same_episode) {
+        if (now - episode->counter_read_ms < COUNTER_REFRESH_MS) return false;
+        episode->counter_read_ms = now;
+        if (episode->valid) {
+            if (!feed || (count_ended_downloads() == episode->downloads_ended &&
+                          Podcast_isDownloading() == episode->downloading)) {
+                return false;
+            }
+            return read_counter(episode, feed);
+        }
+    }
+
+    episode->feed_index = podcast_current_feed_index;
+    episode->episode_index = podcast_current_episode_index;
+    episode->counter_read_ms = now;
+    episode->valid = false;
+
+    // The counter comes first, because it can load other pages of the episode cache
+    if (feed) read_counter(episode, feed);
+    PodcastEpisode* ep = feed ? Podcast_getEpisode(episode->feed_index, episode->episode_index) : NULL;
+    if (ep) {
+        episode->valid = true;
+        snprintf(episode->feed_title, sizeof(episode->feed_title), "%s", feed->title);
+        snprintf(episode->title, sizeof(episode->title), "%s", ep->title);
+        snprintf(episode->description, sizeof(episode->description), "%s", ep->description);
+    }
+    // A lookup that fails again leaves the screen as it is
+    return !same_episode || episode->valid;
+}
+
+// Fills `data` with what the screen shows now.
+// Returns: true where the episode or its counter changed since the last collect
+static bool collect(PodcastPlayingData* data) {
+    bool changed = update_episode();
+    const CurrentEpisode* episode = &current_episode;
+
+    data->episode_valid  = episode->valid;
+    data->item_number    = episode->item_number;
+    data->item_count     = episode->item_count;
+    data->art            = podcast_artwork;
+    data->feed_title     = episode->feed_title;
+    data->title          = episode->title;
+    data->description    = episode->description;
+    data->playback_speed = Player_getPlaybackSpeed();
+    data->playing        = Player_getState() == PLAYER_STATE_PLAYING;
+    data->position_ms    = SeekScan_displayPosition(SeekScan_shared(), Player_getPosition());
+    data->duration_ms    = Podcast_getDuration();
+    Spectrum_collect(&data->spectrum);
+    return changed;
+}
+
+// Leaves the playing screen: clears its layers and frees what the module keeps for it
+static void leave_screen(void) {
+    PodcastPlaying_leave();
+    free_artwork();
+    current_episode.feed_index = -1;
+    current_episode.episode_index = -1;
+}
+
 // The layers of the playing screen, once for each frame of the loop. A frame
 // that redraws the screen paints them after that redraw, thus this one leaves
 // them to the render block.
 static void refresh_gpu_layers(int* dirty) {
     if (ModuleCommon_isScreenOffHintActive()) return;
-    if (PodcastPlaying_frame(*dirty != 0)) *dirty = 1;
+    if (collect(&screen_data)) *dirty = 1;
+    if (PodcastPlaying_frame(&screen_data, *dirty != 0)) *dirty = 1;
 }
 
 // A display recreate drops every GPU layer. The next frame paints each one
@@ -88,7 +318,7 @@ static void display_recreated(void) {
 // The screen goes dark after the hint, thus its layers go now and the hint
 // takes the surface. The frame presents at the end of the pass.
 static void clear_and_show_screen_off_hint(SDL_Surface *screen) {
-    PodcastPlaying_leave();
+    leave_screen();
     GFX_clear(screen);
     render_screen_off_hint(screen);
     ModuleCommon_markSurfaceDrawn();
@@ -96,7 +326,7 @@ static void clear_and_show_screen_off_hint(SDL_Surface *screen) {
 
 static void stop_playing_state(void) {
     Podcast_flushProgress();
-    PodcastPlaying_leave();
+    leave_screen();
     Toast_dismiss(seek_toast);
     seek_toast = TOAST_TOKEN_NONE;
     ModuleCommon_setAutosleepDisabled(false);
@@ -295,7 +525,7 @@ ModuleExitReason PodcastModule_runPlaying(DisplayContext* display, int feed_inde
                     if (Player_getState() == PLAYER_STATE_PLAYING) {
                         // Playing — let audio continue in background
                         Podcast_flushProgress();
-                        PodcastPlaying_leave();
+                        leave_screen();
                         ModuleCommon_resetScreenOffHint();
                         if (Podcast_isActive()) Background_setActive(BG_PODCAST);
                         reason = MODULE_EXIT_TO_MENU;
@@ -386,8 +616,10 @@ ModuleExitReason PodcastModule_runPlaying(DisplayContext* display, int feed_inde
                 GFX_clear(screen);
                 render_screen_off_hint(screen);
             } else {
-                render_podcast_playing(screen, show_setting, podcast_current_feed_index, podcast_current_episode_index);
-                PodcastPlaying_paintLayers();
+                load_artwork();
+                collect(&screen_data);
+                PodcastPlaying_render(screen, show_setting, &screen_data);
+                PodcastPlaying_paintLayers(&screen_data);
             }
 
             ModuleCommon_markSurfaceDrawn();

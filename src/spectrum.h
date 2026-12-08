@@ -7,8 +7,8 @@ extern "C" {
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <SDL2/SDL.h>
 #include "player.h"
-#include "ui_layers.h"
 
 #define SPECTRUM_BARS PLAYER_SPECTRUM_LEVELS
 
@@ -20,25 +20,31 @@ typedef enum {
     SPECTRUM_STYLE_COUNT
 } SpectrumStyle;
 
+// What the spectrum shows. A level is 0..1.
+typedef struct {
+    float         bars[SPECTRUM_BARS];
+    float         peaks[SPECTRUM_BARS];
+    // A lid on each bar and each peak
+    float         ceiling;
+    SpectrumStyle style;
+    // False where the spectrum shows nothing
+    bool          visible;
+} SpectrumData;
+
 void Spectrum_init(void);
 void Spectrum_quit(void);
-void Spectrum_update(void);
 
-// Take the bars and the ceiling to nothing, and keep the position of the box.
-// A source that starts - a station that the user selects - calls this, thus the
-// sound that went does not fall on the screen of the sound that comes.
+// Take the bars and the ceiling to nothing. A source that starts - a station that
+// the user selects - calls this, thus the sound that went does not fall on the
+// screen of the sound that comes.
 void Spectrum_reset(void);
 
-void Spectrum_setPosition(int x, int y, int w, int h);
-bool Spectrum_needsRefresh(void);
+// Advances the bars, the peaks and the ceiling to the current time, and fills `data`.
+void Spectrum_collect(SpectrumData* data);
 
-// Returns true while the spectrum has something on the animation layer of a
-// playing screen. The painter of that layer asks this before it draws the bars.
-bool Spectrum_isShowing(void);
-
-// Draws the bars on `layer`. Does not clear the layer: the painter of the layer
-// of the screen owns the clear and the z order.
-void Spectrum_paint(UiLayer layer);
+// Draws `data` on `surface`, over all of its area. Draws nothing where `data->visible`
+// is false. Does not clear `surface`.
+void Spectrum_paint(SDL_Surface* surface, const SpectrumData* data);
 
 // Rotate through each style and then off. The only control of the spectrum.
 void Spectrum_cycleNext(void);

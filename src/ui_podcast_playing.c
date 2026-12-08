@@ -1,36 +1,20 @@
 #include <stdio.h>
 #include <string.h>
-#include <stdlib.h>
 
 #include <SDL2/SDL.h>
-#include <SDL2/SDL_image.h>
 
 #include "defines.h"
 #include "api.h"
 #include "ui_podcast_playing.h"
 #include "ui_podcast.h"
-#include "podcast.h"
-#include "player.h"
-#include "spectrum.h"
 #include "ui_fonts.h"
 #include "ui_layers.h"
 #include "ui_utils.h"
 #include "ui_theme.h"
 #include "ui_album_art.h"
-#include "wget_fetch.h"
-#include "seek_scan.h"
-
-// The position that the screen shows: the target while LEFT or RIGHT scans
-static int shown_position(void) {
-    return SeekScan_displayPosition(SeekScan_shared(), Player_getPosition());
-}
 
 // The marquee of the episode title
 static ScrollTextState title_scroll = {0};
-
-// Podcast artwork state
-static SDL_Surface* podcast_artwork = NULL;
-static char podcast_artwork_url[512] = {0};
 
 // The row of the play time at the foot of the screen. The render records
 // where the time and the track of the bar go, and the painter of the status
@@ -42,103 +26,63 @@ static int      progress_duration_ms = 0;
 static bool     progress_position_set = false;
 static int      progress_shown_sec = -1;
 
-// Set where the display lost the layers, thus the next frame paints each one
-static bool layers_stale = false;
+// The spectrum: its box on the animation layer, and the surface that it draws on.
+// `spectrum_shown` says whether the last paint of the layer drew bars.
+static SDL_Rect     spectrum_box     = {0};
+static SDL_Surface* spectrum_surface = NULL;
+static bool         spectrum_shown   = false;
 
-// Fetch podcast artwork from URL (cached in podcast folder)
-// feed_id: the podcast's feed_id for storing artwork in its folder
-static void podcast_fetch_artwork(const char* artwork_url, const char* feed_id) {
-    if (!artwork_url || !artwork_url[0] || !feed_id || !feed_id[0]) return;
-
-    // Already have this artwork
-    if (strcmp(podcast_artwork_url, artwork_url) == 0 && podcast_artwork) return;
-
-    // Clear old artwork and invalidate album art background cache
-    if (podcast_artwork) {
-        SDL_FreeSurface(podcast_artwork);
-        podcast_artwork = NULL;
-        cleanup_album_art_background();
-    }
-    strncpy(podcast_artwork_url, artwork_url, sizeof(podcast_artwork_url) - 1);
-
-    // Build cache path: <podcast_data_dir>/<feed_id>/artwork.jpg
-    char feed_dir[512];
-    Podcast_getFeedDataPath(feed_id, feed_dir, sizeof(feed_dir));
-
-    char cache_path[768];
-    snprintf(cache_path, sizeof(cache_path), "%s/artwork.jpg", feed_dir);
-
-    // Try to load from cache first
-    FILE* f = fopen(cache_path, "rb");
-    if (f) {
-        fseek(f, 0, SEEK_END);
-        long size = ftell(f);
-        fseek(f, 0, SEEK_SET);
-
-        if (size > 0 && size < PODCAST_ARTWORK_MAX_SIZE) {
-            uint8_t* data = (uint8_t*)malloc(size);
-            if (data && fread(data, 1, size, f) == (size_t)size) {
-                if (Podcast_imageIsComplete(data, size)) {
-                    SDL_RWops* rw = SDL_RWFromConstMem(data, size);
-                    if (rw) {
-                        SDL_Surface* loaded = IMG_Load_RW(rw, 1);
-                        podcast_artwork = Podcast_surfaceToArgb8888(loaded);
-                    }
-                }
-            }
-            free(data);
-        }
-        fclose(f);
-        if (podcast_artwork) return;
-        // Cached file is corrupt/incomplete — delete it so we re-fetch
-        remove(cache_path);
-    }
-
-    // Fetch from network using static buffer
-    static uint8_t artwork_buffer[PODCAST_ARTWORK_MAX_SIZE];
-    int size = wget_fetch_bytes(artwork_url, artwork_buffer, PODCAST_ARTWORK_MAX_SIZE);
-
-    if (size > 0 && Podcast_imageIsComplete(artwork_buffer, size)) {
-        // Save to podcast folder (directory should already exist from subscription)
-        f = fopen(cache_path, "wb");
-        if (f) {
-            fwrite(artwork_buffer, 1, size, f);
-            fclose(f);
-        }
-
-        // Load as SDL surface and convert to ARGB8888 for proper scaling
-        SDL_RWops* rw = SDL_RWFromConstMem(artwork_buffer, size);
-        if (rw) {
-            SDL_Surface* loaded = IMG_Load_RW(rw, 1);
-            podcast_artwork = Podcast_surfaceToArgb8888(loaded);
-        }
+static void free_spectrum_surface(void) {
+    if (spectrum_surface) {
+        SDL_FreeSurface(spectrum_surface);
+        spectrum_surface = NULL;
     }
 }
 
-void render_podcast_playing(SDL_Surface* screen, int show_setting,
-                             int feed_index, int episode_index) {
+// Records the box of the spectrum, and makes its surface where it has none of that size
+static void set_spectrum_box(int x, int y, int w, int h) {
+    spectrum_box = (SDL_Rect){
+        .x = x,
+        .y = y,
+        .w = w,
+        .h = h,
+    };
+    if (spectrum_surface && spectrum_surface->w == w && spectrum_surface->h == h) return;
+    free_spectrum_surface();
+    if (w <= 0 || h <= 0) return;
+    spectrum_surface = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+}
+
+// Paints `spectrum` on the animation layer
+static void paint_spectrum(const SpectrumData* spectrum) {
+    spectrum_shown = spectrum->visible;
+    if (!spectrum->visible || !spectrum_surface) return;
+    SDL_FillRect(spectrum_surface, NULL, 0);
+    Spectrum_paint(spectrum_surface, spectrum);
+    UiLayer_blit(spectrum_surface, spectrum_box.x, spectrum_box.y, UI_LAYER_ANIMATION);
+}
+
+// Set where the display lost the layers, thus the next frame paints each one
+static bool layers_stale = false;
+
+void PodcastPlaying_render(SDL_Surface* screen, int show_setting, const PodcastPlayingData* data) {
     GFX_clear(screen);
 
     int hw = screen->w;
     int hh = screen->h;
     char truncated[256];
 
-    PodcastFeed* feed = Podcast_getSubscription(feed_index);
-    PodcastEpisode* ep = Podcast_getEpisode(feed_index, episode_index);
-
-    if (!feed || !ep) {
+    if (!data->episode_valid) {
         render_screen_header(screen, "Now Playing", show_setting);
         const char* right_hints[] = {"B", "BACK", NULL};
         blit_button_group(right_hints, 1, screen, 1);
         return;
     }
 
-    // Fetch and render album art background (if available)
-    if (feed->artwork_url[0] && feed->feed_id[0]) {
-        podcast_fetch_artwork(feed->artwork_url, feed->feed_id);
-        if (podcast_artwork && podcast_artwork->w > 0 && podcast_artwork->h > 0) {
-            render_album_art_background(screen, podcast_artwork);
-        }
+    // Render album art as triangular background (if available)
+    SDL_Surface* artwork = data->art;
+    if (artwork && artwork->w > 0 && artwork->h > 0) {
+        render_album_art_background(screen, artwork);
     }
 
     // === TOP BAR ===
@@ -151,7 +95,7 @@ void render_podcast_playing(SDL_Surface* screen, int show_setting,
     int next_chip_x = chip.x + chip.w;
 
     // Playback speed badge (show when not 1x, right after PODCAST badge)
-    float pspeed = Player_getPlaybackSpeed();
+    float pspeed = data->playback_speed;
     if (pspeed != 1.0f) {
         char speed_label[16];
         snprintf(speed_label, sizeof(speed_label), "%.2gx", pspeed);
@@ -203,16 +147,8 @@ void render_podcast_playing(SDL_Surface* screen, int show_setting,
     }
 
     // Episode counter "01 / 67" (like track counter in music player)
-    // Show position among downloaded episodes, not total episodes
-    int downloaded_total = Podcast_countDownloadedEpisodes(feed_index);
-    int downloaded_idx = Podcast_getDownloadedEpisodeIndex(feed_index, episode_index);
     char ep_counter[32];
-    if (downloaded_idx >= 0 && downloaded_total > 0) {
-        snprintf(ep_counter, sizeof(ep_counter), "%02d / %02d", downloaded_idx + 1, downloaded_total);
-    } else {
-        // Fallback if episode is not downloaded (shouldn't happen in playing state)
-        snprintf(ep_counter, sizeof(ep_counter), "%02d / %02d", episode_index + 1, feed->episode_count);
-    }
+    snprintf(ep_counter, sizeof(ep_counter), "%02d / %02d", data->item_number, data->item_count);
     SDL_Surface* counter_surf = TTF_RenderUTF8_Blended(
         Fonts_getTiny(), ep_counter, Theme_getColor(THEME_ROLE_SECONDARY, false));
     if (counter_surf) {
@@ -234,7 +170,7 @@ void render_podcast_playing(SDL_Surface* screen, int show_setting,
     int max_w_text = hw - SCALE1(PADDING * 2);
 
     // Podcast name (like Artist in music player) - gray, artist font
-    UI_truncateText(Fonts_getArtist(), feed->title, truncated, max_w_text, 0);
+    UI_truncateText(Fonts_getArtist(), data->feed_title, truncated, max_w_text, 0);
     SDL_Surface* podcast_surf = TTF_RenderUTF8_Blended(
         Fonts_getArtist(), truncated, Theme_getColor(THEME_ROLE_SECONDARY, false));
     if (podcast_surf) {
@@ -250,7 +186,7 @@ void render_podcast_playing(SDL_Surface* screen, int show_setting,
     }
 
     // Episode title (like Title in music player) - white, title font, with scrolling
-    const char* title = ep->title[0] ? ep->title : "Unknown Episode";
+    const char* title = data->title[0] ? data->title : "Unknown Episode";
     int title_y = info_y;
 
     // Check if text changed and reset scroll state
@@ -294,11 +230,11 @@ void render_podcast_playing(SDL_Surface* screen, int show_setting,
     int spec_x = SCALE1(PADDING);
     int spec_w = hw - SCALE1(PADDING * 2);
 
-    Spectrum_setPosition(spec_x, spec_y, spec_w, spec_h);
+    set_spectrum_box(spec_x, spec_y, spec_w, spec_h);
 
     // Episode description. The count of lines comes from the room between the
     // title and the box of the spectrum, thus a screen with more room shows more.
-    if (ep->description[0]) {
+    if (data->description[0]) {
         TTF_Font* desc_font = Fonts_getSmall();
         int desc_line_h = TTF_FontHeight(desc_font);
 
@@ -309,7 +245,7 @@ void render_podcast_playing(SDL_Surface* screen, int show_setting,
         char desc_buf[512];
         int di = 0;
         bool in_tag = false;
-        for (const char* sp = ep->description; *sp && di < 511; sp++) {
+        for (const char* sp = data->description; *sp && di < 511; sp++) {
             if (*sp == '<') { in_tag = true; continue; }
             if (*sp == '>') { in_tag = false; continue; }
             if (in_tag) continue;
@@ -398,7 +334,7 @@ void render_podcast_playing(SDL_Surface* screen, int show_setting,
     // the digits of the time: the column of the time takes the width of the
     // duration with each digit at its widest, and the bar starts after it.
     int row_y = top_of_the_footer_chip_box(screen, row_h);
-    int duration_ms = Podcast_getDuration();
+    int duration_ms = data->duration_ms;
     TTF_Font* time_font = Fonts_getSmall();
     char dur_str[16], total_str[24], template_str[16];
     Podcast_formatDuration(dur_str, duration_ms / 1000);
@@ -440,29 +376,29 @@ static bool title_marquee_showing(void) {
 
 // Paints the marquee of the title. A screen that paints with no frame, as a
 // seek does, stops the title of a sound that does not play here.
-static void paint_title_marquee(void) {
-    ScrollText_setPaused(&title_scroll, Player_getState() != PLAYER_STATE_PLAYING);
+static void paint_title_marquee(bool playing) {
+    ScrollText_setPaused(&title_scroll, !playing);
     ScrollText_paintGPU(&title_scroll, title_scroll.last_font, title_scroll.last_color,
                         title_scroll.last_x, title_scroll.last_y);
 }
 
 // The animation layer: the spectrum, and the marquee of the title over it
-static void paint_animation_layer(void) {
+static void paint_animation_layer(const PodcastPlayingData* data) {
     UiLayer_clear(UI_LAYER_ANIMATION);
-    if (Spectrum_isShowing())    Spectrum_paint(UI_LAYER_ANIMATION);
-    if (title_marquee_showing()) paint_title_marquee();
+    paint_spectrum(&data->spectrum);
+    if (title_marquee_showing()) paint_title_marquee(data->playing);
 }
 
 // The status layer: the play time, and the fill of the progress bar
-static void paint_status_layer(void) {
+static void paint_status_layer(const PodcastPlayingData* data) {
     UiLayer_clear(UI_LAYER_STATUS);
     if (!progress_position_set) return;
 
-    int position_ms = shown_position();
+    int position_ms = data->position_ms;
     int position_sec = position_ms / 1000;
     progress_shown_sec = position_sec;
 
-    int duration_ms = progress_duration_ms > 0 ? progress_duration_ms : Podcast_getDuration();
+    int duration_ms = progress_duration_ms > 0 ? progress_duration_ms : data->duration_ms;
 
     // The position and the total take one font on one line, as the play time of the
     // music player does. The separator gives a relation and is not a value, thus it
@@ -504,16 +440,16 @@ static void paint_status_layer(void) {
     }
 }
 
-void PodcastPlaying_paintLayers(void) {
+void PodcastPlaying_paintLayers(const PodcastPlayingData* data) {
     // The screen keeps the selection layer clear
     UiLayer_clear(UI_LAYER_SELECTION);
-    paint_status_layer();
-    paint_animation_layer();
+    paint_status_layer(data);
+    paint_animation_layer(data);
 }
 
-bool PodcastPlaying_frame(bool surface_renders) {
+bool PodcastPlaying_frame(const PodcastPlayingData* data, bool surface_renders) {
     bool needs_surface = false;
-    bool playing = Player_getState() == PLAYER_STATE_PLAYING;
+    bool playing = data->playing;
 
     // The marquee of the title starts after its delay. The title at rest leaves
     // the surface on that frame, thus the surface renders.
@@ -528,21 +464,14 @@ bool PodcastPlaying_frame(bool surface_renders) {
 
     // The bars move on each frame while they draw, and the frame after the
     // last one takes them away. A spectrum that draws nothing needs neither.
-    bool repaint_animation = false;
-    if (Spectrum_needsRefresh()) {
-        Spectrum_update();
-        static bool was_showing = false;
-        bool showing = Spectrum_isShowing();
-        if (showing || was_showing) repaint_animation = true;
-        was_showing = showing;
-    }
+    bool repaint_animation = data->spectrum.visible || spectrum_shown;
     if (playing && ScrollText_isScrolling(&title_scroll)) repaint_animation = true;
 
     // The row moves once a second while the sound plays. A layer that holds no
     // row, after a clear, takes it whatever the position is.
     bool repaint_status = progress_position_set &&
                           (progress_shown_sec < 0 ||
-                           (playing && shown_position() / 1000 != progress_shown_sec));
+                           (playing && data->position_ms / 1000 != progress_shown_sec));
 
     if (layers_stale) {
         repaint_status = repaint_animation = true;
@@ -550,8 +479,8 @@ bool PodcastPlaying_frame(bool surface_renders) {
     }
 
     if (surface_renders) return needs_surface;
-    if (repaint_status)    paint_status_layer();
-    if (repaint_animation) paint_animation_layer();
+    if (repaint_status)    paint_status_layer(data);
+    if (repaint_animation) paint_animation_layer(data);
     return needs_surface;
 }
 
@@ -560,16 +489,11 @@ void PodcastPlaying_invalidate(void) {
 }
 
 void PodcastPlaying_leave(void) {
-    if (podcast_artwork) {
-        // The background keeps a cache by the address of its source
-        cleanup_album_art_background();
-        SDL_FreeSurface(podcast_artwork);
-        podcast_artwork = NULL;
-    }
-    podcast_artwork_url[0] = '\0';
+    free_spectrum_surface();
     ScrollText_forget(&title_scroll);
     UiLayer_clear(UI_LAYER_STATUS);
     UiLayer_clear(UI_LAYER_ANIMATION);
+    spectrum_shown = false;
     progress_position_set = false;
     progress_shown_sec = -1;
 }
