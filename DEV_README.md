@@ -130,6 +130,7 @@ when necessary. The first reload on a fresh clone takes some minutes.
 # Build the pak zip and one .pakz package for each platform, using the
 # distribution manifest
 ./dev dist all --strict
+./dev dist all --strict --use-prebuilt  # package the binaries in bin/, no build
 
 # Remove generated local build and distribution output
 ./dev clean

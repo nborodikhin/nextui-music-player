@@ -1793,6 +1793,11 @@ GLIBC_VERSION_QUERY = (
 )
 
 
+def make_jobs_option():
+    """Return the make option that runs one compile for each CPU of the host."""
+    return "-j{}".format(os.cpu_count() or 1)
+
+
 def build_device(platform, runtime, kind):
     build_dir = ROOT / "src" / "build" / kind / platform
     build_dir.mkdir(parents=True, exist_ok=True)
@@ -1817,6 +1822,7 @@ def build_device(platform, runtime, kind):
     make = shlex.join(
         [
             "make",
+            make_jobs_option(),
             "-C",
             CONTAINER_PROJECT + "/src",
             "PLATFORM={}".format(platform),
@@ -1892,6 +1898,7 @@ def build_desktop(kind):
         run_command(
             [
                 "make",
+                make_jobs_option(),
                 "-C",
                 str(ROOT / "src"),
                 "PLATFORM=desktop",
@@ -3141,6 +3148,20 @@ def remove_packages(kind):
         shutil.rmtree(DIST_PAKZ_DIR)
 
 
+def check_prebuilt(platforms, kind):
+    """Stop when bin/ holds no binary of `kind` for one of `platforms`."""
+    missing = []
+    for platform in platforms:
+        directory = ROOT / "bin" / platform
+        marker = directory / ".kind"
+        if not (directory / "musicplayer.elf").is_file() or not marker.is_file() \
+                or marker.read_text().strip() != kind:
+            missing.append(platform)
+    if missing:
+        raise DevError("No prebuilt {} binary for: {}. Run ./dev build --{} for each of them "
+                       "first.".format(kind, ", ".join(missing), kind))
+
+
 def command_dist(args):
     platforms = resolve_dist_platforms(args.targets)
     if args.strict and set(platforms) != set(DEVICE_PLATFORMS):
@@ -3149,8 +3170,13 @@ def command_dist(args):
             + ", ".join(DEVICE_PLATFORMS)
         )
     check_dependencies(strict=args.strict and not args.allow_unpinned)
-    runtime = container_runtime(args)
-    build_platforms(platforms, runtime, args.kind, args.version)
+    if args.use_prebuilt:
+        if args.version != "auto":
+            raise DevError("--version applies to a build, not to --use-prebuilt")
+        check_prebuilt(platforms, args.kind)
+    else:
+        runtime = container_runtime(args)
+        build_platforms(platforms, runtime, args.kind, args.version)
     remove_packages(args.kind)
     package = stage_package(platforms, DIST_PAK, strict=args.strict)
     print("Created " + str(package.relative_to(ROOT)))
@@ -3719,7 +3745,7 @@ def create_parser():
         "for each platform",
         usage=(
             "%(prog)s target [-h] [--docker | --podman] [--debug | --release] "
-            "[--strict] [--allow-unpinned]"
+            "[--strict] [--allow-unpinned] [--use-prebuilt]"
         ),
     )
     dist.add_argument(
@@ -3740,6 +3766,11 @@ def create_parser():
         "--allow-unpinned",
         action="store_true",
         help="package a --strict build against unpinned dependencies",
+    )
+    dist.add_argument(
+        "--use-prebuilt",
+        action="store_true",
+        help="do not build, package the binaries that are in bin/",
     )
     dist.set_defaults(handler=command_dist)
 

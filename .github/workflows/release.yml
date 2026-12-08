@@ -12,9 +12,13 @@ permissions:
 jobs:
   version:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
       - name: Require a tag
         env:
@@ -40,12 +44,63 @@ jobs:
             echo 'prerelease=false' >> "$GITHUB_OUTPUT"
           fi
 
+      # The Test workflow runs on each push to main. When that run passed on the
+      # commit of the tag, the release does not run the tests again.
+      - name: Find a passed test run
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          COUNT=$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success" \
+            --jq '.total_count')
+          if [ "$COUNT" -gt 0 ]; then
+            echo 'tested=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'tested=false' >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     needs: version
+    if: needs.version.outputs.tested != 'true'
     uses: ./.github/workflows/test.yml
 
-  release:
+  build:
     needs: [version, test]
+    if: >-
+      !cancelled() && needs.version.result == 'success'
+      && (needs.test.result == 'success' || needs.test.result == 'skipped')
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        platform: [tg5040, tg5050, my355, h700]
+        kind: [debug, release]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout Music Player
+        uses: actions/checkout@v7
+
+      - name: Build
+        run: ./dev build ${{ matrix.platform }} --${{ matrix.kind }} --version "$VERSION"
+
+      # A tar file keeps the mode of each file. An artifact does not.
+      - name: Pack the binaries
+        run: tar -C bin -cf bin-${{ matrix.kind }}-${{ matrix.platform }}.tar ${{ matrix.platform }}
+
+      - name: Upload the binaries
+        uses: actions/upload-artifact@v7
+        with:
+          path: bin-${{ matrix.kind }}-${{ matrix.platform }}.tar
+          archive: false
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    # A skipped test job skips each job after it, unless the job has a condition.
+    if: >-
+      !cancelled() && needs.version.result == 'success' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -56,11 +111,24 @@ jobs:
       - name: Checkout Music Player
         uses: actions/checkout@v7
 
-      - name: Build and package debug
-        run: ./dev dist all --strict --debug --version "$VERSION"
+      - name: Download the binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          path: binaries
+          merge-multiple: true
 
-      - name: Build and package release
-        run: ./dev dist all --strict --version "$VERSION"
+      # Both build kinds write bin/, thus each kind is unpacked and packaged in turn.
+      - name: Package debug
+        run: |
+          mkdir -p bin
+          find binaries -name "bin-debug-*.tar" | while read -r archive; do tar -C bin -xf "$archive"; done
+          ./dev dist all --strict --debug --use-prebuilt
+
+      - name: Package release
+        run: |
+          find binaries -name "bin-release-*.tar" | while read -r archive; do tar -C bin -xf "$archive"; done
+          ./dev dist all --strict --use-prebuilt
 
       - name: Create GitHub Release
         env:
