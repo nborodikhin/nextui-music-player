@@ -237,24 +237,8 @@ PodcastChartItem* Podcast_getTopShows(int* count);
 const char* Podcast_getCountryCode(void);
 
 // ============================================================================
-// Playback (Streaming)
+// Downloads
 // ============================================================================
-
-// Play a downloaded episode
-int Podcast_play(PodcastFeed* feed, int episode_index);
-
-// Load episode and seek to saved position without starting playback
-// Returns 0 on success. Caller should poll Player_resume() then call Player_play().
-int Podcast_loadAndSeek(PodcastFeed* feed, int episode_index);
-
-// Stop playback
-void Podcast_stop(void);
-
-// Get duration (uses episode metadata if available)
-int Podcast_getDuration(void);
-
-// Check if podcast audio is active
-bool Podcast_isActive(void);
 
 // Check if podcast download thread is running
 bool Podcast_isDownloading(void);
@@ -351,6 +335,10 @@ void Podcast_updateContinueListening(const char* feed_url, const char* feed_id,
     const char* feed_title, const char* artwork_url);
 void Podcast_removeContinueListening(const char* feed_url, const char* episode_guid);
 int Podcast_findFeedIndex(const char* feed_url);
+
+// Returns the index of the episode `guid` in the feed `feed_index`, or -1 where the feed has no
+// such episode. The search reads each page of the episode list of the feed.
+int Podcast_findEpisodeIndex(int feed_index, const char* guid);
 
 // ============================================================================
 // RSS Parser (podcast_rss.c)

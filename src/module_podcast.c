@@ -10,6 +10,7 @@
 #include "toast.h"
 #include "module_podcast.h"
 #include "podcast.h"
+#include "podcast_session.h"
 #include "player.h"
 #include "display_helper.h"
 #include "ui_podcast.h"
@@ -20,24 +21,11 @@
 #include "spectrum.h"
 #include "ui_main.h"
 #include "ui_utils.h"
-#include "background.h"
 #include "wget_fetch.h"
-
-typedef enum {
-    PODCAST_INTERNAL_SEEKING,
-    PODCAST_INTERNAL_PLAYING
-} PodcastPlayingState;
-
-static int podcast_current_feed_index = -1;
-static int podcast_current_episode_index = -1;
 
 // The "Resuming..." message shown for as long as a seek takes. Screen-bound so
 // that leaving the module mid-seek cannot carry it onto the next screen.
 static ToastToken seek_toast = TOAST_TOKEN_NONE;
-
-// Periodic progress saving
-static uint32_t last_progress_save_time = 0;
-#define PROGRESS_SAVE_INTERVAL_MS 30000  // 30 seconds
 
 // The seek of a short press of LEFT (back) and RIGHT (forward)
 #define PODCAST_SEEK_BACK_MS    10000
@@ -47,8 +35,11 @@ static uint32_t last_progress_save_time = 0;
 static bool screen_off = false;
 
 // Announce the position playback is being resumed at.
-static void show_seek_toast(int feed_index, int episode_index) {
-    PodcastEpisode* ep = Podcast_getEpisode(feed_index, episode_index);
+static void show_seek_toast(void) {
+    int feed_index;
+    int episode_index;
+    PodcastEpisode* ep = PodcastSession_findEpisode(&feed_index, &episode_index)
+                       ? Podcast_getEpisode(feed_index, episode_index) : NULL;
     char msg[64];
     if (ep && ep->progress_sec > 0) {
         char position[16];
@@ -58,6 +49,11 @@ static void show_seek_toast(int feed_index, int episode_index) {
         snprintf(msg, sizeof(msg), "Resuming...");
     }
     seek_toast = Toast_showScreenBound(msg, TOAST_DURATION_FOREVER);
+}
+
+static void dismiss_seek_toast(void) {
+    Toast_dismiss(seek_toast);
+    seek_toast = TOAST_TOKEN_NONE;
 }
 
 // Handle USB/Bluetooth media button events
@@ -164,7 +160,7 @@ static void free_artwork(void) {
 // Loads the artwork of the feed of the screen where its URL changed. A load that
 // failed runs again at the next call.
 static void load_artwork(void) {
-    PodcastFeed* feed = Podcast_getSubscription(podcast_current_feed_index);
+    PodcastFeed* feed = Podcast_getSubscription(Podcast_findFeedIndex(PodcastSession_getFeedUrl()));
     if (feed && feed->artwork_url[0] && feed->feed_id[0]) {
         podcast_fetch_artwork(feed->artwork_url, feed->feed_id);
     } else {
@@ -178,8 +174,10 @@ static void load_artwork(void) {
 
 // The episode that plays. The module keeps a copy of its text, because the text
 // of an episode points into the cache of the episode pages, and a read of another
-// episode can change that cache.
+// episode can change that cache. The copy stays after the screen closes, thus the
+// screen shows the text also after a refresh removed the episode from its feed.
 typedef struct {
+    unsigned serial;
     int      feed_index;
     int      episode_index;
     bool     valid;
@@ -194,6 +192,7 @@ typedef struct {
 } CurrentEpisode;
 
 static CurrentEpisode current_episode = {
+    .serial        = 0,
     .feed_index    = -1,
     .episode_index = -1,
 };
@@ -226,39 +225,47 @@ static bool read_counter(CurrentEpisode* episode, const PodcastFeed* feed) {
     return changed;
 }
 
-// Makes `current_episode` hold the episode that plays. The counter of the same
-// episode is read again when a download ends or the download queue stops, because
-// a partial file of a download counts as a downloaded episode. An episode
-// that was not found is looked up again after `COUNTER_REFRESH_MS`, because a
-// refresh of the feed can make it readable again.
+// Makes `current_episode` hold the episode that plays. The text is read once for each
+// episode. The counter is read again when the place of the episode in its feed
+// changes, and when a download ends or the download queue stops, because a partial
+// file of a download counts as a downloaded episode. An episode that was not found
+// is looked up again after `COUNTER_REFRESH_MS`, because a refresh of the feed can
+// make it readable again.
 // Returns: true where the episode or its counter changed
 static bool update_episode(void) {
     CurrentEpisode* episode = &current_episode;
     uint32_t now = SDL_GetTicks();
-    PodcastFeed* feed = Podcast_getSubscription(podcast_current_feed_index);
-    bool same_episode = episode->feed_index == podcast_current_feed_index &&
-                        episode->episode_index == podcast_current_episode_index;
+    unsigned serial = PodcastSession_getEpisodeSerial();
+    bool same_episode = episode->serial == serial;
+    if (same_episode && now - episode->counter_read_ms < COUNTER_REFRESH_MS) return false;
+    episode->counter_read_ms = now;
 
-    if (same_episode) {
-        if (now - episode->counter_read_ms < COUNTER_REFRESH_MS) return false;
-        episode->counter_read_ms = now;
-        if (episode->valid) {
-            if (!feed || (count_ended_downloads() == episode->downloads_ended &&
-                          Podcast_isDownloading() == episode->downloading)) {
-                return false;
-            }
-            return read_counter(episode, feed);
+    int feed_index = -1;
+    int episode_index = -1;
+    PodcastFeed* feed = PodcastSession_findEpisode(&feed_index, &episode_index)
+                      ? Podcast_getSubscription(feed_index) : NULL;
+
+    if (same_episode && episode->valid) {
+        if (!feed) return false;
+        bool moved = feed_index != episode->feed_index || episode_index != episode->episode_index;
+        if (!moved && count_ended_downloads() == episode->downloads_ended &&
+            Podcast_isDownloading() == episode->downloading) {
+            return false;
         }
+        episode->feed_index = feed_index;
+        episode->episode_index = episode_index;
+        return read_counter(episode, feed);
     }
 
-    episode->feed_index = podcast_current_feed_index;
-    episode->episode_index = podcast_current_episode_index;
-    episode->counter_read_ms = now;
+    episode->serial = serial;
     episode->valid = false;
+    if (!feed) return !same_episode;
+    episode->feed_index = feed_index;
+    episode->episode_index = episode_index;
 
     // The counter comes first, because it can load other pages of the episode cache
-    if (feed) read_counter(episode, feed);
-    PodcastEpisode* ep = feed ? Podcast_getEpisode(episode->feed_index, episode->episode_index) : NULL;
+    read_counter(episode, feed);
+    PodcastEpisode* ep = Podcast_getEpisode(feed_index, episode_index);
     if (ep) {
         episode->valid = true;
         snprintf(episode->feed_title, sizeof(episode->feed_title), "%s", feed->title);
@@ -285,7 +292,7 @@ static bool collect(PodcastPlayingData* data) {
     data->playback_speed = Player_getPlaybackSpeed();
     data->playing        = Player_getState() == PLAYER_STATE_PLAYING;
     data->position_ms    = SeekScan_displayPosition(SeekScan_shared(), Player_getPosition());
-    data->duration_ms    = Podcast_getDuration();
+    data->duration_ms    = PodcastSession_getDuration();
     Spectrum_collect(&data->spectrum);
     return changed;
 }
@@ -294,8 +301,6 @@ static bool collect(PodcastPlayingData* data) {
 static void leave_screen(void) {
     PodcastPlaying_leave();
     free_artwork();
-    current_episode.feed_index = -1;
-    current_episode.episode_index = -1;
 }
 
 // The layers of the playing screen, once for each frame of the loop. A frame
@@ -324,73 +329,23 @@ static void clear_and_show_screen_off_hint(SDL_Surface *screen) {
     ModuleCommon_markSurfaceDrawn();
 }
 
-static void stop_playing_state(void) {
-    Podcast_flushProgress();
+// Closes the screen at the end of its loop
+static ModuleExitReason close_screen(ModuleExitReason reason) {
     leave_screen();
-    Toast_dismiss(seek_toast);
-    seek_toast = TOAST_TOKEN_NONE;
-    ModuleCommon_setAutosleepDisabled(false);
+    dismiss_seek_toast();
     // The keys lock the playback only
     ModuleCommon_resetScreenOffHint();
+    Spectrum_quit();
+    DisplayHelper_removeRecreatedCallback(display_recreated);
+    return reason;
 }
 
-static bool handle_episode_end(void) {
-    if (Player_getState() != PLAYER_STATE_STOPPED) return false;
-    if (screen_off) {
-        screen_off = false;
-        PLAT_enableBacklight(1);
-    }
-    ModuleCommon_resetScreenOffHint();
-
-    PodcastFeed* feed = Podcast_getSubscription(podcast_current_feed_index);
-    PodcastEpisode* ep = Podcast_getEpisode(podcast_current_feed_index, podcast_current_episode_index);
-    char saved_feed_url[PODCAST_MAX_URL] = "";
-    char saved_guid[PODCAST_MAX_GUID] = "";
-    if (feed && ep) {
-        strncpy(saved_feed_url, feed->feed_url, PODCAST_MAX_URL - 1);
-        strncpy(saved_guid, ep->guid, PODCAST_MAX_GUID - 1);
-    }
-
-    Podcast_stop();
-
-    if (saved_feed_url[0] && saved_guid[0]) {
-        Podcast_markAsPlayed(saved_feed_url, saved_guid);
-        Podcast_removeContinueListening(saved_feed_url, saved_guid);
-    }
-    if (ep) ep->progress_sec = -1;
-
-    stop_playing_state();
-    return true;
-}
-
-ModuleExitReason PodcastModule_runPlaying(DisplayContext* display, int feed_index,
-                                          int episode_index, bool seeking) {
+ModuleExitReason PodcastModule_runPlaying(DisplayContext* display) {
+    if (!display || !PodcastSession_isActive()) return MODULE_EXIT_TO_MENU;
     Podcast_init();
     DisplayHelper_addRecreatedCallback(display_recreated);
+    if (PodcastSession_isSeeking()) show_seek_toast();
 
-    PodcastPlayingState state;
-    if (feed_index < 0) {
-        if (Background_getActive() != BG_PODCAST || !Podcast_isActive()) {
-            DisplayHelper_removeRecreatedCallback(display_recreated);
-            return MODULE_EXIT_TO_MENU;
-        }
-        Background_setActive(BG_NONE);
-        state = PODCAST_INTERNAL_PLAYING;
-    } else {
-        podcast_current_feed_index = feed_index;
-        podcast_current_episode_index = episode_index;
-        ModuleCommon_recordInputTime();
-        last_progress_save_time = SDL_GetTicks();
-        if (seeking) {
-            show_seek_toast(feed_index, episode_index);
-            state = PODCAST_INTERNAL_SEEKING;
-        } else {
-            Player_play();
-            state = PODCAST_INTERNAL_PLAYING;
-        }
-    }
-
-    ModuleExitReason reason = MODULE_EXIT_TO_MENU;
     int dirty = 1;
     int show_setting = 0;
 
@@ -400,16 +355,25 @@ ModuleExitReason PodcastModule_runPlaying(DisplayContext* display, int feed_inde
     ModuleCommon_recordInputTime();
     ModuleCommon_setAutosleepDisabled(true);
 
-    PodcastPlayingState spectrum_state = state;
-    if (state == PODCAST_INTERNAL_PLAYING) Spectrum_init();
+    bool spectrum_on = false;
 
     while (1) {
         ModuleCommon_frameBegin(true);
 
-        if (state != spectrum_state) {
-            if (state == PODCAST_INTERNAL_PLAYING)          Spectrum_init();
-            else if (spectrum_state == PODCAST_INTERNAL_PLAYING) Spectrum_quit();
-            spectrum_state = state;
+        // The episode ended or stopped in the tick of the frame start
+        if (!PodcastSession_isActive()) {
+            if (screen_off) {
+                screen_off = false;
+                PLAT_enableBacklight(1);
+            }
+            return close_screen(MODULE_EXIT_TO_MENU);
+        }
+
+        bool seeking = PodcastSession_isSeeking();
+        if (spectrum_on == seeking) {
+            if (seeking) Spectrum_quit();
+            else         Spectrum_init();
+            spectrum_on = !seeking;
         }
         SDL_Surface* const screen = DisplayHelper_getSurface(display);
 
@@ -418,12 +382,9 @@ ModuleExitReason PodcastModule_runPlaying(DisplayContext* display, int feed_inde
             || (!screen_off && !ModuleCommon_isScreenOffHintActive())) {
             GlobalInputResult global = ModuleCommon_handleGlobalInput(screen, &show_setting, HELP_PODCAST_PLAYING);
             if (global.should_quit) {
-                Spectrum_quit();
-                Toast_dismiss(seek_toast);
-                seek_toast = TOAST_TOKEN_NONE;
+                PodcastSession_stop();
                 Podcast_cleanup();
-                reason = MODULE_EXIT_QUIT;
-                break;
+                return close_screen(MODULE_EXIT_QUIT);
             }
             if (global.input_consumed) {
                 if (global.dirty) dirty = 1;
@@ -432,37 +393,24 @@ ModuleExitReason PodcastModule_runPlaying(DisplayContext* display, int feed_inde
             }
         }
 
-        if (state == PODCAST_INTERNAL_SEEKING) {
+        if (seeking) {
             ModuleCommon_setAutosleepDisabled(true);
-
-            if (!Player_resume()) {
-                Player_play();
-                Toast_dismiss(seek_toast);
-                seek_toast = TOAST_TOKEN_NONE;
-                ModuleCommon_recordInputTime();
-                last_progress_save_time = SDL_GetTicks();
-                state = PODCAST_INTERNAL_PLAYING;
-                dirty = 1;
+            if (PAD_justPressed(BTN_B)) {
+                PodcastSession_stop();
+                return close_screen(MODULE_EXIT_TO_MENU);
             }
-            else if (PAD_justPressed(BTN_B)) {
-                Podcast_stop();
-                stop_playing_state();
-                reason = MODULE_EXIT_TO_MENU;
-                break;
-            }
-
             dirty = 1;
         }
-        else if (state == PODCAST_INTERNAL_PLAYING) {
+        else {
             ModuleCommon_setAutosleepDisabled(true);
+            if (seek_toast != TOAST_TOKEN_NONE) {
+                dismiss_seek_toast();
+                ModuleCommon_recordInputTime();
+                dirty = 1;
+            }
 
             if (ModuleCommon_isScreenOffHintActive()) {
                 handle_hid_events();
-                Podcast_update();
-                if (handle_episode_end()) {
-                    reason = MODULE_EXIT_TO_MENU;
-                    break;
-                }
 
                 if (PAD_isPressed(BTN_SELECT) && PAD_isPressed(BTN_A)) {
                     ModuleCommon_resetScreenOffHint();
@@ -484,11 +432,6 @@ ModuleExitReason PodcastModule_runPlaying(DisplayContext* display, int feed_inde
             }
             else if (screen_off) {
                 handle_hid_events();
-                Podcast_update();
-                if (handle_episode_end()) {
-                    reason = MODULE_EXIT_TO_MENU;
-                    break;
-                }
 
                 if (PAD_anyPressed()) {
                     screen_off = false;
@@ -522,21 +465,9 @@ ModuleExitReason PodcastModule_runPlaying(DisplayContext* display, int feed_inde
                     dirty = 1;
                 }
                 else if (PAD_justPressed(BTN_B)) {
-                    if (Player_getState() == PLAYER_STATE_PLAYING) {
-                        // Playing — let audio continue in background
-                        Podcast_flushProgress();
-                        leave_screen();
-                        ModuleCommon_resetScreenOffHint();
-                        if (Podcast_isActive()) Background_setActive(BG_PODCAST);
-                        reason = MODULE_EXIT_TO_MENU;
-                        break;
-                    } else {
-                        // Paused — stop and go back normally
-                        Podcast_stop();
-                        stop_playing_state();
-                        reason = MODULE_EXIT_TO_MENU;
-                        break;
-                    }
+                    // A paused episode stops. One that plays continues in the background.
+                    if (Player_getState() != PLAYER_STATE_PLAYING) PodcastSession_stop();
+                    return close_screen(MODULE_EXIT_TO_MENU);
                 }
                 else if (PAD_tappedSelect(SDL_GetTicks())) {
                     ModuleCommon_startScreenOffHint();
@@ -569,37 +500,10 @@ ModuleExitReason PodcastModule_runPlaying(DisplayContext* display, int feed_inde
                     dirty = 1;
                 }
 
-                Podcast_update();
                 refresh_gpu_layers(&dirty);
 
-                // Periodic progress saving (every 30 seconds)
-                {
-                    uint32_t now = SDL_GetTicks();
-                    if (Podcast_isActive() && now - last_progress_save_time >= PROGRESS_SAVE_INTERVAL_MS) {
-                        PodcastFeed* feed = Podcast_getSubscription(podcast_current_feed_index);
-                        if (feed) {
-                            PodcastEpisode* ep = Podcast_getEpisode(podcast_current_feed_index, podcast_current_episode_index);
-                            if (ep) {
-                                int position = Player_getPosition();
-                                if (position > 0) {
-                                    ep->progress_sec = position / 1000;
-                                    Podcast_saveProgress(feed->feed_url, ep->guid, ep->progress_sec);
-                                    Podcast_flushProgress();
-                                }
-                            }
-                        }
-                        last_progress_save_time = now;
-                    }
-                }
-
-                // Detect episode end (player stopped naturally)
-                if (handle_episode_end()) {
-                    reason = MODULE_EXIT_TO_MENU;
-                    break;
-                }
-
                 // Auto screen-off
-                if (Podcast_isActive() && ModuleCommon_checkAutoScreenOffTimeout()) {
+                if (ModuleCommon_checkAutoScreenOffTimeout()) {
                     clear_and_show_screen_off_hint(screen);
                     ModuleCommon_frameEnd(screen);
                     continue;
@@ -627,60 +531,5 @@ ModuleExitReason PodcastModule_runPlaying(DisplayContext* display, int feed_inde
         }
         ScreenTitle_frameEnd(&dirty, false);
         ModuleCommon_frameEnd(screen);
-    }
-
-    Spectrum_quit();
-    DisplayHelper_removeRecreatedCallback(display_recreated);
-    return reason;
-}
-
-// Check if podcast module is active (playing)
-bool PodcastModule_isActive(void) {
-    return Podcast_isActive();
-}
-
-// Background tick: detect episode end and save progress while in menu
-void PodcastModule_backgroundTick(void) {
-    Podcast_update();
-
-    // Periodic progress saving
-    uint32_t now = SDL_GetTicks();
-    if (Podcast_isActive() && now - last_progress_save_time >= PROGRESS_SAVE_INTERVAL_MS) {
-        PodcastFeed* feed = Podcast_getSubscription(podcast_current_feed_index);
-        if (feed) {
-            PodcastEpisode* ep = Podcast_getEpisode(podcast_current_feed_index, podcast_current_episode_index);
-            if (ep) {
-                int position = Player_getPosition();
-                if (position > 0) {
-                    ep->progress_sec = position / 1000;
-                    Podcast_saveProgress(feed->feed_url, ep->guid, ep->progress_sec);
-                    Podcast_flushProgress();
-                }
-            }
-        }
-        last_progress_save_time = now;
-    }
-
-    // Detect episode end
-    if (Player_getState() == PLAYER_STATE_STOPPED) {
-        PodcastFeed* feed = Podcast_getSubscription(podcast_current_feed_index);
-        PodcastEpisode* ep = Podcast_getEpisode(podcast_current_feed_index, podcast_current_episode_index);
-        char saved_feed_url[PODCAST_MAX_URL] = "";
-        char saved_guid[PODCAST_MAX_GUID] = "";
-        if (feed && ep) {
-            strncpy(saved_feed_url, feed->feed_url, PODCAST_MAX_URL - 1);
-            strncpy(saved_guid, ep->guid, PODCAST_MAX_GUID - 1);
-        }
-
-        Podcast_stop();
-
-        if (saved_feed_url[0] && saved_guid[0]) {
-            Podcast_markAsPlayed(saved_feed_url, saved_guid);
-            Podcast_removeContinueListening(saved_feed_url, saved_guid);
-        }
-        if (ep) ep->progress_sec = -1;
-
-        Background_setActive(BG_NONE);
-        ModuleCommon_setAutosleepDisabled(false);
     }
 }

@@ -1,9 +1,8 @@
 #include "test.h"
 #include "background.h"
 #include "module_common.h"
-#include "module_podcast.h"
 #include "music_session.h"
-#include "podcast.h"
+#include "podcast_session.h"
 #include "radio.h"
 
 static int music_ticks = 0;
@@ -12,10 +11,9 @@ static int podcast_ticks = 0;
 void MusicSession_tick(void) { music_ticks++; }
 void MusicSession_stop(void) {}
 bool MusicSession_isActive(void) { return true; }
-void PodcastModule_backgroundTick(void) { podcast_ticks++; }
-void Podcast_stop(void) {}
-void Podcast_flushProgress(void) {}
-bool Podcast_isActive(void) { return true; }
+void PodcastSession_tick(void) { podcast_ticks++; }
+void PodcastSession_stop(void) {}
+bool PodcastSession_isActive(void) { return true; }
 void Radio_stop(void) {}
 bool Radio_isActive(void) { return true; }
 void ModuleCommon_setAutosleepDisabled(bool disabled) { (void)disabled; }

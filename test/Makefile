@@ -96,6 +96,7 @@ TESTS   += $(BIN)/test_radio_hls
 TESTS   += $(BIN)/test_radio_step
 TESTS   += $(BIN)/test_icy
 TESTS   += $(BIN)/test_background
+TESTS   += $(BIN)/test_podcast_session
 TESTS   += $(BIN)/test_playlist_m3u
 TESTS   += $(BIN)/test_resume
 TESTS   += $(BIN)/test_filedb
@@ -383,8 +384,13 @@ $(BIN)/test_playlist_m3u: test_playlist_m3u.c $(SRC)/playlist_m3u.c \
 	  $(SQLITE_LIBS) -lzip
 
 $(BIN)/test_background: test_background.c $(SRC)/background.c $(SRC)/background.h \
-                         $(SRC)/music_session.h $(SRC)/module_common.h test.h | $(BIN)
+                         $(SRC)/music_session.h $(SRC)/podcast_session.h $(SRC)/module_common.h test.h | $(BIN)
 	$(CC) $(CFLAGS) $(INC) -o $@ test_background.c $(SRC)/background.c
+
+# The test gives its own store, player and background
+$(BIN)/test_podcast_session: test_podcast_session.c $(SRC)/podcast_session.c $(SRC)/podcast_session.h \
+                              $(SRC)/podcast.h $(SRC)/player.h $(SRC)/background.h test.h | $(BIN)
+	$(CC) $(CFLAGS) $(INC) -o $@ test_podcast_session.c $(SRC)/podcast_session.c
 
 $(BIN)/test_icy: test_icy.c $(SRC)/icy.c $(SRC)/icy.h $(SRC)/utf8.c $(SRC)/utf8.h test.h | $(BIN)
 	$(CC) $(CFLAGS) $(INC) -o $@ test_icy.c $(SRC)/icy.c $(SRC)/utf8.c
@@ -536,7 +542,7 @@ $(BIN)/test_podcast_episodes_page: test_podcast_episodes_page.cpp $(SRC)/ui/podc
 	$(CXX) -o $@ $@.o \
 	  $$(ls $(DESKTOP_OBJ)/*.o $(DESKTOP_OBJ)/input/*.o $(DESKTOP_OBJ)/ui/*.o $(DESKTOP_OBJ)/ui/page/*.o $(DESKTOP_OBJ)/ui/view/*.o $(DESKTOP_OBJ)/audio/*.o \
 	        $(DESKTOP_OBJ)/include/*/*.o $(DESKTOP_OBJ)/ext/*/*/*.o \
-	      | grep -v -e musicplayer.o -e ui_layers.o -e /wifi.o -e /toast.o -e /background.o -e /podcast.o -e /ui_podcast.o -e /module_podcast.o -e /ui_podcast_playing.o -e /podcast_page.o -e /podcast_downloads_page.o -e /podcast_search_page.o -e /podcast_manage_page.o -e /now_playing_page.o -e /main_menu_page.o -e /button_hints_view.o -e /status_group_view.o) \
+	      | grep -v -e musicplayer.o -e ui_layers.o -e /wifi.o -e /toast.o -e /background.o -e /podcast.o -e /podcast_session.o -e /ui_podcast.o -e /module_podcast.o -e /ui_podcast_playing.o -e /podcast_page.o -e /podcast_downloads_page.o -e /podcast_search_page.o -e /podcast_manage_page.o -e /now_playing_page.o -e /main_menu_page.o -e /button_hints_view.o -e /status_group_view.o) \
 	  $(DESKTOP_BUILD)/version_string.o $(DESKTOP_LIBS)
 
 $(BIN)/test_list_page_controller: test_list_page_controller.cpp $(SRC)/ui/page/list_page_controller.hpp \

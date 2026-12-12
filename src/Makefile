@@ -222,7 +222,7 @@ LOCAL_SRC = \
     podcast.c podcast_rss.c podcast_search.c \
     http_download.c wget_fetch.c file_utils.c wifi.c keyboard.c settings.c resume.c \
     background.c \
-    module_common.c music_session.c module_music_playing.c \
+    module_common.c music_session.c podcast_session.c module_music_playing.c \
     module_radio_playing.c radio_step.c module_podcast.c \
     frame_state.c ui_layers.c lyric_window.c \
     ui_music_playing.c ui_radio_playing.c ui_podcast_playing.c \

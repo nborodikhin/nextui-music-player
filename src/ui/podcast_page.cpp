@@ -2,14 +2,13 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <cstring>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-#include "background.h"
 #include "podcast.h"
+#include "podcast_session.h"
 #include "toast.h"
 #include "ui/confirm_dialog_page.hpp"
 #include "ui/page/list_page_controller.hpp"
@@ -246,7 +245,7 @@ public:
             Podcast_startRefreshAll();
             autoRefreshed = true;
         }
-        const bool openingPlaying = Background_getActive() == BG_PODCAST && Podcast_isActive();
+        const bool openingPlaying = PodcastSession_isActive();
         if (!openingPlaying) {
             const uint32_t preloadStart = SDL_GetTicks();
             while (SDL_GetTicks() - preloadStart < kThumbnailPreloadBudgetMs && Podcast_loadPendingThumbnails()) {
@@ -262,17 +261,16 @@ public:
         syncAllRows();
         updateHints();
         if (openingPlaying) {
-            getNavigator().open(PodcastPlayingPage{-1, -1, false});
+            getNavigator().open(PodcastPlayingPage{});
         }
     }
 
     void resume() override { reload(); }
 
     void onExit() override {
-        if (Podcast_isActive() || Podcast_isDownloading()) {
+        if (PodcastSession_isActive() || Podcast_isDownloading()) {
             Podcast_saveSubscriptions();
             Podcast_flushProgress();
-            if (Podcast_isActive()) Background_setActive(BG_PODCAST);
         } else {
             Podcast_cleanup();
         }
@@ -401,29 +399,13 @@ private:
                 return;
             }
             PodcastFeed* feed = Podcast_getSubscription(fi);
-            int epIdx         = -1;
-            if (feed) {
-                for (int e = 0; e < feed->episode_count; e++) {
-                    PodcastEpisode* ep = Podcast_getEpisode(fi, e);
-                    if (ep && std::strcmp(ep->guid, cl->episode_guid) == 0) {
-                        epIdx = e;
-                        break;
-                    }
-                }
-            }
-            if (!feed || epIdx < 0 || !Podcast_episodeFileExists(feed, epIdx)) {
+            if (!feed || PodcastSession_start(cl->feed_url, cl->episode_guid) == PODCAST_START_FAILED) {
                 Toast_show("Episode not available", TOAST_DURATION);
-                return;
-            }
-            Background_stopAll();
-            const int loadResult = Podcast_loadAndSeek(feed, epIdx);
-            if (loadResult < 0) {
-                Toast_show("Failed to play", TOAST_DURATION);
                 return;
             }
             Podcast_updateContinueListening(feed->feed_url, feed->feed_id, cl->episode_guid, cl->episode_title,
                                             feed->title, feed->artwork_url);
-            getNavigator().open(PodcastPlayingPage{fi, epIdx, loadResult == 1});
+            getNavigator().open(PodcastPlayingPage{});
         }
     }
 

@@ -1,8 +1,7 @@
 #include "background.h"
 #include "radio.h"
-#include "podcast.h"
 #include "music_session.h"
-#include "module_podcast.h"
+#include "podcast_session.h"
 #include "module_common.h"
 
 static BackgroundPlayerType active_bg = BG_NONE;
@@ -24,9 +23,7 @@ void Background_stopAll(void) {
             Radio_stop();
             break;
         case BG_PODCAST:
-            // Podcast_stop() saves progress in memory; flush to disk
-            Podcast_stop();
-            Podcast_flushProgress();
+            PodcastSession_stop();
             break;
         case BG_NONE:
             break;
@@ -44,7 +41,7 @@ bool Background_isPlaying(void) {
         case BG_RADIO:
             return Radio_isActive();
         case BG_PODCAST:
-            return Podcast_isActive();
+            return PodcastSession_isActive();
         case BG_NONE:
             break;
     }
@@ -68,7 +65,7 @@ void Background_tick(void) {
             }
             break;
         case BG_PODCAST:
-            PodcastModule_backgroundTick();
+            PodcastSession_tick();
             break;
         case BG_NONE:
             break;

@@ -15,6 +15,7 @@
 #include "input/common_button_handler.hpp"
 #include "module_podcast.h"
 #include "podcast.h"
+#include "podcast_session.h"
 #include "test.h"
 #include "toast.h"
 #include "ui/page/page_stack.hpp"
@@ -134,7 +135,10 @@ extern "C" void Background_setActive(BackgroundPlayerType) {}
 extern "C" bool Background_isPlaying(void) { return false; }
 extern "C" void Background_frameTick(bool) {}
 
-extern "C" ModuleExitReason PodcastModule_runPlaying(DisplayContext*, int, int, bool) { return MODULE_EXIT_TO_MENU; }
+extern "C" ModuleExitReason PodcastModule_runPlaying(DisplayContext*) { return MODULE_EXIT_TO_MENU; }
+
+extern "C" PodcastStartResult PodcastSession_start(const char*, const char*) { return PODCAST_START_PLAYING; }
+extern "C" bool PodcastSession_isActive(void) { return fake.active; }
 
 extern "C" ToastToken Toast_show(const char*, uint32_t) { return ToastToken{}; }
 extern "C" ToastToken Toast_showScreenBound(const char*, uint32_t) { return ToastToken{}; }
@@ -196,7 +200,6 @@ extern "C" void Podcast_formatDuration(char* buf, int seconds) {
         std::snprintf(buf, 16, "%02d:%02d", m, s);
     }
 }
-extern "C" bool Podcast_isActive(void) { return fake.active; }
 // The worker runs while the queue holds an episode that waits or downloads
 extern "C" bool Podcast_isDownloading(void) {
     for (const FakeEpisode& fe : fake.episodes) {
@@ -215,7 +218,6 @@ extern "C" int Podcast_cancelEpisodeDownload(const char*, const char* guid) {
     }
     return -1;
 }
-extern "C" int Podcast_loadAndSeek(PodcastFeed*, int) { return 0; }
 extern "C" void Podcast_clearNewFlag(int, int) {}
 extern "C" void Podcast_updateContinueListening(const char*, const char*, const char*, const char*, const char*,
                                                 const char*) {}
