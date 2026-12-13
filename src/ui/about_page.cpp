@@ -1,6 +1,10 @@
 #include "ui/page/screen_page.hpp"
 #include "ui/about_page.hpp"
 
+#include <SDL2/SDL_image.h>
+
+#include <cstddef>
+#include <span>
 #include <string>
 
 #include "qr_code_data.h"
@@ -8,6 +12,7 @@
 #include "ui/app_update_page.hpp"
 #include "ui/view/bitmap_view.hpp"
 #include "ui/view/screen_view.hpp"
+#include "ui/view/scroll_view.hpp"
 #include "ui/view/text_view.hpp"
 #include "ui/wifi_dialog_page.hpp"
 #include "ui_fonts.h"
@@ -43,29 +48,73 @@ const char* const* getRightHints(UpdateUiState state) {
     return kBackHints;
 }
 
+/**
+ * Decodes a monochrome PNG from `size` bytes at `data` and paints its dark pixels in `color` on a
+ * transparent background.
+ * Returns: a new RGBA surface, or null when the image does not load
+ */
+SDL_Surface* loadTintedBitmap(const void* data, size_t size, SDL_Color color) {
+    SDL_RWops* stream = SDL_RWFromConstMem(data, static_cast<int>(size));
+    if (!stream) return nullptr;
+    // IMG_Load_RW closes the stream
+    SDL_Surface* loaded = IMG_Load_RW(stream, 1);
+    if (!loaded) return nullptr;
+    SDL_Surface* surface = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_RGBA32, 0);
+    SDL_FreeSurface(loaded);
+    if (!surface) return nullptr;
+
+    const Uint32 foreground  = SDL_MapRGBA(surface->format, color.r, color.g, color.b, SDL_ALPHA_OPAQUE);
+    const Uint32 transparent = SDL_MapRGBA(surface->format, 0, 0, 0, 0);
+    SDL_LockSurface(surface);
+    for (int y = 0; y < surface->h; y++) {
+        Uint32* row = reinterpret_cast<Uint32*>(static_cast<Uint8*>(surface->pixels) + y * surface->pitch);
+        for (int x = 0; x < surface->w; x++) {
+            Uint8 r = 0;
+            Uint8 g = 0;
+            Uint8 b = 0;
+            SDL_GetRGB(row[x], surface->format, &r, &g, &b);
+            row[x] = r < 128 ? foreground : transparent;
+        }
+    }
+    SDL_UnlockSurface(surface);
+    return surface;
+}
+
+/** Lays out `view` in its measured size, centered in the width of `context`, with its top at `y`. */
+int layoutCenteredLine(UiLayoutContext& context, UiView& view, int y, int maxHeight) {
+    const int width           = context.getMaxSize().w;
+    UiLayoutContext measuring = context.createMeasuringContext();
+    const UiSize size         = measuring.layoutChild(view, SDL_Rect{0, 0, width, maxHeight}).getSize();
+    // The same width as the measure, thus a text with an ellipsis does not render again
+    context.layoutChild(view, SDL_Rect{(width - size.w) / 2, y, width, size.h});
+    return size.h;
+}
+
 /** The body of About: the name of the app, the tagline, the state of the update and the QR code. */
 class AboutBody final : public UiLayout {
 public:
     AboutBody() {
+        const SDL_Color primary = Theme_getColor(THEME_ROLE_PRIMARY, false);
         appName.setText(std::string("Music Player (") + SelfUpdate_getVersion() + ")");
-        appName.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
+        appName.setColor(primary);
         taglineFirst.setText("Your favorite tunes on the go,");
-        taglineFirst.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
+        taglineFirst.setColor(primary);
         taglineSecond.setText("powered by your gaming handheld.");
-        taglineSecond.setColor(Theme_getColor(THEME_ROLE_PRIMARY, false));
-        qrCode.loadMemory(qr_code_png, sizeof(qr_code_png));
+        taglineSecond.setColor(primary);
+        qrCode.setBitmap(loadTintedBitmap(qr_code_png, sizeof(qr_code_png), primary));
     }
 
     void layout(UiLayoutContext& context) override {
         const UiSize body     = context.getMaxSize();
         const int smallHeight = TTF_FontHeight(Fonts_getSmall());
-        layoutCentered(context, appName, 0, TTF_FontHeight(Fonts_getLarge()));
-        layoutCentered(context, taglineFirst, SCALE1(30), smallHeight);
-        layoutCentered(context, taglineSecond, SCALE1(48), smallHeight);
-        layoutCentered(context, updateStatus, SCALE1(70), smallHeight);
+        layoutCenteredLine(context, appName, 0, TTF_FontHeight(Fonts_getLarge()));
+        layoutCenteredLine(context, taglineFirst, SCALE1(30), smallHeight);
+        layoutCenteredLine(context, taglineSecond, SCALE1(48), smallHeight);
+        layoutCenteredLine(context, updateStatus, SCALE1(70), smallHeight);
         const int qrSize = SCALE1(75);
-        const int qrTop  = body.h - SCALE1(PADDING * 3) - qrSize;
+        const int qrTop  = SCALE1(70) + smallHeight + SCALE1(16);
         context.layoutChild(qrCode, SDL_Rect{(body.w - qrSize) / 2, qrTop, qrSize, qrSize});
+        context.setSize(UiSize{body.w, qrTop + qrSize});
     }
 
     TextView updateStatus{Fonts_getSmall(), true};
@@ -80,10 +129,13 @@ private:
 class AboutPageImpl final : public ScreenPageImpl<AboutPage> {
 public:
     AboutPageImpl() : ScreenPageImpl("About") {
-        getScreenView().setContent(&body);
+        scrollView.setContent(&body);
+        getScreenView().setScrollingContent(&scrollView, ContentMargins::SidesAndFoot, ScrollMarker::Scrollbar);
     }
 
     HelpId getHelpId() const override { return HELP_ABOUT; }
+
+    std::span<const ButtonRequest> getButtonRequests() const override { return ScrollView::getButtonRequests(); }
 
     void onEnter() override {
         getScreenView().start();
@@ -97,6 +149,7 @@ public:
     void resume() override { showUpdateState(); }
 
     bool onButtonEvent(const ButtonEvent& event) override {
+        if (scrollView.handleButton(event)) return true;
         if (event.isSingleButton(Button::A)) {
             // A acts on the state of now, not on the state of the last frame
             showUpdateState();
@@ -169,6 +222,7 @@ private:
     }
 
     AboutBody body;
+    ScrollView scrollView;
     UpdateUiState shownState = UPDATE_UI_UNCHECKED;
     bool hintsSet            = false;
 };
