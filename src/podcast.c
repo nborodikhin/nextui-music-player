@@ -154,12 +154,6 @@ static volatile bool download_running = false;
 static volatile bool download_should_stop = false;
 static PodcastDownloadProgress download_progress;
 
-// Current playback state
-static int current_episode_duration_sec = 0;
-static PodcastFeed* current_feed = NULL;
-static int current_feed_index = -1;
-static int current_episode_index = -1;
-
 // Progress tracking - simple in-memory cache (will be persisted to JSON)
 #define MAX_PROGRESS_ENTRIES 500
 typedef struct {
@@ -628,7 +622,6 @@ void Podcast_cleanup(void) {
     // Stop any running operations
     Podcast_cancelSearch();
     Podcast_stopDownloads();
-    Podcast_stop();
 
     // Wait for refresh thread to finish
     for (int i = 0; i < 20 && refresh_running; i++) {
@@ -881,6 +874,9 @@ int Podcast_unsubscribe(int index) {
     subscription_count--;
 
     pthread_mutex_unlock(&subscriptions_mutex);
+
+    // The cache keys its page by the feed index, which now names another feed
+    Podcast_invalidateEpisodeCache();
 
     Podcast_saveSubscriptions();
     return 0;
@@ -1375,123 +1371,8 @@ const char* Podcast_getCountryCode(void) {
 }
 
 // ============================================================================
-// Playback (local files only - streaming removed)
+// Downloads
 // ============================================================================
-
-int Podcast_play(PodcastFeed* feed, int episode_index) {
-    if (!feed || episode_index < 0 || episode_index >= feed->episode_count) {
-        return -1;
-    }
-
-    int feed_idx = get_feed_index(feed);
-    if (feed_idx < 0) {
-        return -1;
-    }
-
-    PodcastEpisode* ep = Podcast_getEpisode(feed_idx, episode_index);
-    if (!ep) {
-        return -1;
-    }
-
-    // Check if local file exists
-    char local_path[PODCAST_MAX_URL];
-    Podcast_getEpisodeLocalPath(feed, episode_index, local_path, sizeof(local_path));
-
-    if (access(local_path, F_OK) != 0) {
-        snprintf(error_message, sizeof(error_message), "Episode not downloaded");
-        return -1;  // File doesn't exist - caller should start download
-    }
-
-    // Store current feed and episode for later reference
-    current_feed = feed;
-    current_feed_index = feed_idx;
-    current_episode_index = episode_index;
-
-    if (Player_load(local_path) == 0) {
-        current_episode_duration_sec = ep->duration_sec;
-        Player_play();
-        return 0;
-    }
-
-    snprintf(error_message, sizeof(error_message), "Failed to load local file");
-    return -1;
-}
-
-int Podcast_loadAndSeek(PodcastFeed* feed, int episode_index) {
-    if (!feed || episode_index < 0 || episode_index >= feed->episode_count) {
-        return -1;
-    }
-
-    int feed_idx = get_feed_index(feed);
-    if (feed_idx < 0) return -1;
-
-    PodcastEpisode* ep = Podcast_getEpisode(feed_idx, episode_index);
-    if (!ep) return -1;
-
-    char local_path[PODCAST_MAX_URL];
-    Podcast_getEpisodeLocalPath(feed, episode_index, local_path, sizeof(local_path));
-
-    if (access(local_path, F_OK) != 0) {
-        snprintf(error_message, sizeof(error_message), "Episode not downloaded");
-        return -1;
-    }
-
-    current_feed = feed;
-    current_feed_index = feed_idx;
-    current_episode_index = episode_index;
-
-    if (Player_load(local_path) == 0) {
-        current_episode_duration_sec = ep->duration_sec;
-        // An episode that plays again is not played until it ends again
-        if (ep->progress_sec == -1) {
-            ep->progress_sec = 0;
-            Podcast_saveProgress(feed->feed_url, ep->guid, 0);
-        }
-        if (ep->progress_sec > 0) {
-            Player_seek(ep->progress_sec * 1000);
-        }
-        // Don't call Player_play() — caller waits for seek to finish
-        return ep->progress_sec > 0 ? 1 : 0;  // 1 = seeking, 0 = ready to play
-    }
-
-    snprintf(error_message, sizeof(error_message), "Failed to load local file");
-    return -1;
-}
-
-void Podcast_stop(void) {
-    if (current_feed && current_feed_index >= 0 && current_episode_index >= 0) {
-        // Save progress
-        PodcastEpisode* ep = Podcast_getEpisode(current_feed_index, current_episode_index);
-        if (ep) {
-            int position = Player_getPosition();
-            if (position > 0) {
-                ep->progress_sec = position / 1000;  // Convert ms to sec
-                Podcast_saveProgress(current_feed->feed_url, ep->guid, ep->progress_sec);
-            }
-        }
-    }
-
-    Player_stop();
-
-    current_episode_duration_sec = 0;
-    podcast_state = PODCAST_STATE_IDLE;
-    current_feed = NULL;
-    current_feed_index = -1;
-    current_episode_index = -1;
-}
-
-int Podcast_getDuration(void) {
-    // Return stored duration from episode metadata if available
-    if (current_episode_duration_sec > 0) {
-        return current_episode_duration_sec * 1000;  // Convert to ms
-    }
-    return Player_getDuration();
-}
-
-bool Podcast_isActive(void) {
-    // Podcast is active when playing a local file
-    return current_feed != NULL && Player_getState() != PLAYER_STATE_STOPPED;
-}
 
 bool Podcast_isDownloading(void) {
     return download_running;
@@ -2231,6 +2112,16 @@ int Podcast_findFeedIndex(const char* feed_url) {
         if (strcmp(subscriptions[i].feed_url, feed_url) == 0) {
             return i;
         }
+    }
+    return -1;
+}
+
+int Podcast_findEpisodeIndex(int feed_index, const char* guid) {
+    if (!guid || !guid[0]) return -1;
+    int count = Podcast_getEpisodeCount(feed_index);
+    for (int i = 0; i < count; i++) {
+        PodcastEpisode* ep = Podcast_getEpisode(feed_index, i);
+        if (ep && strcmp(ep->guid, guid) == 0) return i;
     }
     return -1;
 }

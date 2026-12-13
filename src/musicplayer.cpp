@@ -35,6 +35,7 @@ extern "C" {
 #include "music_session.h"
 #include "module_podcast.h"
 #include "podcast.h"
+#include "podcast_session.h"
 #include "downloader.h"
 #include "settings.h"
 #include "resume.h"
@@ -236,6 +237,8 @@ int main(int argc, char* argv[]) {
     // Initialize YouTube downloader (loads queue, auto-resumes pending downloads)
     ScopedInit downloader{Downloader_init, Downloader_cleanup};
     ScopedInit podcast{Podcast_cleanup};
+    // Runs before the cleanup of the store, thus the position is in the records that it saves
+    ScopedInit podcastSession{PodcastSession_stop};
 
     // The app runs one page stack, with Main at the bottom, until the user quits
     PageStack::run(MainMenuPage{}, display);

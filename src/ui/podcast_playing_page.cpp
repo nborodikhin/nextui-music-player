@@ -6,23 +6,14 @@
 namespace {
 
 class PodcastPlayingPageImpl final : public LegacyModulePageImpl<PodcastPlayingPage> {
-public:
-    PodcastPlayingPageImpl(int feedIndex, int episodeIndex, bool seeking)
-        : feedIndex(feedIndex), episodeIndex(episodeIndex), seeking(seeking) {}
-
 protected:
     ModuleExitReason runModule(DisplayContext* display) override {
-        return PodcastModule_runPlaying(display, feedIndex, episodeIndex, seeking);
+        return PodcastModule_runPlaying(display);
     }
-
-private:
-    int feedIndex;
-    int episodeIndex;
-    bool seeking;
 };
 
 }  // namespace
 
 std::unique_ptr<UiPageImplBase> PodcastPlayingPage::createPageImpl() const {
-    return std::make_unique<PodcastPlayingPageImpl>(feedIndex, episodeIndex, seeking);
+    return std::make_unique<PodcastPlayingPageImpl>();
 }

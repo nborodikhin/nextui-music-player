@@ -7,8 +7,8 @@
 #include <string>
 #include <unordered_map>
 
-#include "background.h"
 #include "podcast.h"
+#include "podcast_session.h"
 #include "toast.h"
 #include "ui/page/list_page_controller.hpp"
 #include "ui/page/screen_page.hpp"
@@ -483,7 +483,7 @@ public:
         list.start();
         syncVisibleRows();
         updateHints();
-        wasPlaying = Podcast_isActive();
+        wasPlaying = PodcastSession_isActive();
         scheduleDownloadPoll();
     }
 
@@ -497,7 +497,7 @@ public:
         }
         syncVisibleRows();
         updateHints();
-        wasPlaying = Podcast_isActive();
+        wasPlaying = PodcastSession_isActive();
     }
 
     void onTick() override {
@@ -601,7 +601,7 @@ private:
         getScheduler().postDelayed(
             [this] {
                 const bool downloading = Podcast_isDownloading() && hasActiveEpisodeTransfer();
-                const bool playing     = Podcast_isActive();
+                const bool playing     = PodcastSession_isActive();
                 const bool stopped     = wasPlaying && !playing;
                 const bool cancelling  = isCancelCleanupPending();
                 if (downloading || wasDownloading || cancelling || playing != wasPlaying || refreshAfterStop) {
@@ -696,13 +696,14 @@ private:
         }
 
         if (Podcast_episodeFileExists(feed, epIdx)) {
-            Background_stopAll();
-            const int loadResult = Podcast_loadAndSeek(feed, epIdx);
-            if (loadResult >= 0) {
+            // The start reads other pages of the episode cache, which hold `ep`
+            const std::string guid  = ep->guid;
+            const std::string title = ep->title;
+            if (PodcastSession_start(feed->feed_url, guid.c_str()) != PODCAST_START_FAILED) {
                 Podcast_clearNewFlag(feedIndex, epIdx);
-                Podcast_updateContinueListening(feed->feed_url, feed->feed_id, ep->guid, ep->title, feed->title,
-                                                feed->artwork_url);
-                getNavigator().open(PodcastPlayingPage{feedIndex, epIdx, loadResult == 1});
+                Podcast_updateContinueListening(feed->feed_url, feed->feed_id, guid.c_str(), title.c_str(),
+                                                feed->title, feed->artwork_url);
+                getNavigator().open(PodcastPlayingPage{});
             } else {
                 Toast_show("Failed to play", TOAST_DURATION);
             }
